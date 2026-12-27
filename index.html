@@ -28,15 +28,15 @@
     ::-webkit-scrollbar-track { background: #F3F1EC; }
     ::-webkit-scrollbar-thumb { background: #D1CDC2; border-radius: 999px; }
   </style>
-<!-- Conexão Supabase (Gestão Docente) -->
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script>
-  window.SUPABASE_URL = "https://jtujedzdugzniyyutgxe.supabase.co";
-  window.SUPABASE_KEY = "sb_publishable_W5iylCE9AN9coEvFdAHcJg_DLkDmuHC";
-  window.supabaseClient = (window.supabase && window.SUPABASE_URL && window.SUPABASE_KEY)
-    ? window.supabase.createClient(window.SUPABASE_URL, window.SUPABASE_KEY)
-    : null;
-</script>
+  <!-- Conexão Supabase (Gestão Docente) -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script>
+    window.SUPABASE_URL = "https://jtujedzdugzniyyutgxe.supabase.co";
+    window.SUPABASE_KEY = "sb_publishable_W5iylCE9AN9coEvFdAHcJg_DLkDmuHC";
+    window.supabaseClient = (window.supabase && window.SUPABASE_URL && window.SUPABASE_KEY)
+      ? window.supabase.createClient(window.SUPABASE_URL, window.SUPABASE_KEY)
+      : null;
+  </script>
 </head>
 <body class="min-h-screen antialiased selection:bg-[#1F4E3D] selection:text-white">
   <div id="app"></div>
@@ -124,7 +124,6 @@
             name: profile?.name || 'Professor(a)',
             email: profile?.email || '',
             subjects,
-            registration: profile?.registration || '',
             passingGrade: Number(profile?.passingGrade) || 6.0,
             maxAbsencesDefault: Number(profile?.maxAbsencesDefault) || 20
           },
@@ -215,7 +214,7 @@
         const headers = createDefaultHeaders();
 
         return {
-          teacher: { title, name, email, subjects, registration: 'DOC-2026-084', passingGrade: 6.0, maxAbsencesDefault: 20 },
+          teacher: { title, name, email, subjects, passingGrade: 6.0, maxAbsencesDefault: 20 },
           schools: [
             { id: 'sch-1', name: 'Colégio Horizonte', city: 'Turno Matutino' },
             { id: 'sch-2', name: 'E. E. Lúcia Campos', city: 'Turno Vespertino' }
@@ -290,11 +289,65 @@
         };
       }
 
+      function normalizeVault(rawVault) {
+        const base = createEmptyVault();
+        if (!rawVault || typeof rawVault !== 'object') return base;
+        const headers = createDefaultHeaders();
+        const t = rawVault.teacher || {};
+        const normalizedTeacher = {
+          title: t.title || 'Prof.',
+          name: t.name || 'Professor(a)',
+          email: t.email || '',
+          subjects: Array.isArray(t.subjects) ? t.subjects : [],
+          passingGrade: Number(t.passingGrade) || 6.0,
+          maxAbsencesDefault: Number(t.maxAbsencesDefault) || 20
+        };
+        const schools = Array.isArray(rawVault.schools) ? rawVault.schools : [];
+        const classes = Array.isArray(rawVault.classes) ? rawVault.classes.map((c, idx) => {
+          const matchedSchool = schools.find(s => s.id === c.schoolId || s.name === c.school);
+          return {
+            ...c,
+            schoolId: matchedSchool?.id || c.schoolId || '',
+            school: matchedSchool?.name || c.school || 'Colégio',
+            students: Array.isArray(c.students) ? c.students.map((s, sIdx) => ({
+              ...s,
+              num: s.num || sIdx + 1,
+              pei: Array.isArray(s.pei) ? s.pei : [],
+              notes: Array.isArray(s.notes) ? s.notes : []
+            })) : [],
+            attendanceHistory: Array.isArray(c.attendanceHistory) ? c.attendanceHistory : []
+          };
+        }) : [];
+
+        return {
+          ...base,
+          ...rawVault,
+          teacher: normalizedTeacher,
+          schools,
+          classes,
+          schedule: Array.isArray(rawVault.schedule) ? rawVault.schedule : [],
+          pendingItems: Array.isArray(rawVault.pendingItems) ? rawVault.pendingItems : [],
+          schoolTemplates: Array.isArray(rawVault.schoolTemplates) ? rawVault.schoolTemplates : [],
+          regularHeader: { ...headers.regularHeader, ...(rawVault.regularHeader || {}) },
+          adaptedHeader: { ...headers.adaptedHeader, ...(rawVault.adaptedHeader || {}) },
+          currentExam: {
+            ...base.currentExam,
+            ...(rawVault.currentExam || {}),
+            questions: Array.isArray(rawVault.currentExam?.questions) ? rawVault.currentExam.questions : []
+          },
+          customTabs: Array.isArray(rawVault.customTabs) ? rawVault.customTabs : []
+        };
+      }
+
+      function renumberStudents(cls) {
+        if (!cls || !Array.isArray(cls.students)) return;
+        cls.students.forEach((st, idx) => { st.num = idx + 1; });
+      }
+
       const ui = {
         accountKey: null,
         userId: null,
         isDemoMode: false,
-        isSharedComputer: false,
         showPassword: false,
         vault: null,
         cloudStatus: 'local',
@@ -305,6 +358,8 @@
         authMode: 'login',
         activeTab: 'hoje',
         selectedClassId: '',
+        selectedStudentIds: [],
+        transferTargetClassId: '',
         turmasSubTab: 'chamada',
         attendanceDate: new Date().toISOString().slice(0, 10),
         attendanceBimester: '1º bim.',
@@ -335,13 +390,12 @@
 
       function getMetaKey(accountKey) { return META_PREFIX + accountKey; }
       function readLocalMeta(accountKey) {
-        const raw = safeGetItem(sessionStorage, getMetaKey(accountKey)) || safeGetItem(localStorage, getMetaKey(accountKey));
+        const raw = safeGetItem(localStorage, getMetaKey(accountKey)) || safeGetItem(sessionStorage, getMetaKey(accountKey));
         if (!raw) return { updatedAt: null };
         try { return JSON.parse(raw); } catch (e) { return { updatedAt: null }; }
       }
-      function writeLocalMeta(accountKey, meta, shared) {
-        const storage = shared ? sessionStorage : localStorage;
-        safeSetItem(storage, getMetaKey(accountKey), JSON.stringify(meta));
+      function writeLocalMeta(accountKey, meta) {
+        safeSetItem(localStorage, getMetaKey(accountKey), JSON.stringify(meta));
       }
 
       async function cloudLoadVaultWithMeta(userId) {
@@ -367,13 +421,22 @@
         return nowIso;
       }
 
+      async function cloudDeleteVault(userId) {
+        const sb = window.supabaseClient;
+        if (!sb || !userId || ui.isDemoMode) return;
+        const { error } = await sb
+          .from('teacher_vaults')
+          .delete()
+          .eq('user_id', userId);
+        if (error) throw error;
+      }
+
       function saveVault(options = {}) {
         if (!ui.accountKey || !ui.vault) return;
         const nowIso = new Date().toISOString();
         ui.lastLocalUpdatedAt = nowIso;
-        const storage = ui.isSharedComputer ? sessionStorage : localStorage;
-        safeSetItem(storage, VAULT_PREFIX + ui.accountKey, JSON.stringify(ui.vault));
-        writeLocalMeta(ui.accountKey, { updatedAt: nowIso, cloudUpdatedAt: ui.lastCloudUpdatedAt }, ui.isSharedComputer);
+        safeSetItem(localStorage, VAULT_PREFIX + ui.accountKey, JSON.stringify(ui.vault));
+        writeLocalMeta(ui.accountKey, { updatedAt: nowIso, cloudUpdatedAt: ui.lastCloudUpdatedAt });
 
         if (ui.userId && !ui.isDemoMode && window.supabaseClient && !options.skipCloud) {
           ui.cloudStatus = 'syncing';
@@ -383,7 +446,7 @@
               const pushedAt = await cloudPushVault(ui.userId, ui.vault);
               ui.lastCloudUpdatedAt = pushedAt;
               ui.cloudStatus = 'synced';
-              writeLocalMeta(ui.accountKey, { updatedAt: nowIso, cloudUpdatedAt: pushedAt }, ui.isSharedComputer);
+              writeLocalMeta(ui.accountKey, { updatedAt: nowIso, cloudUpdatedAt: pushedAt });
               render();
             } catch (err) {
               ui.cloudStatus = 'offline';
@@ -408,7 +471,7 @@
           const knownCloudTs = localMeta.cloudUpdatedAt ? Date.parse(localMeta.cloudUpdatedAt) : 0;
 
           if (remote && remote.data && remoteTs > knownCloudTs && localTs > knownCloudTs) {
-            ui.conflictRemoteVault = remote.data;
+            ui.conflictRemoteVault = normalizeVault(remote.data);
             ui.conflictRemoteUpdatedAt = remote.updated_at;
             ui.cloudStatus = 'conflict';
             ui.modal = { type: 'syncConflict' };
@@ -417,20 +480,20 @@
           }
 
           if (remote && remote.data && remoteTs > localTs) {
-            ui.vault = remote.data;
+            ui.vault = normalizeVault(remote.data);
             ui.lastCloudUpdatedAt = remote.updated_at;
             ui.cloudStatus = 'synced';
-            const storage = ui.isSharedComputer ? sessionStorage : localStorage;
-            safeSetItem(storage, VAULT_PREFIX + ui.accountKey, JSON.stringify(ui.vault));
-            writeLocalMeta(ui.accountKey, { updatedAt: remote.updated_at, cloudUpdatedAt: remote.updated_at }, ui.isSharedComputer);
+            safeSetItem(localStorage, VAULT_PREFIX + ui.accountKey, JSON.stringify(ui.vault));
+            writeLocalMeta(ui.accountKey, { updatedAt: remote.updated_at, cloudUpdatedAt: remote.updated_at });
             ui.selectedClassId = ui.vault.classes[0]?.id || '';
             ui.selectedParecerStudentId = ui.vault.classes[0]?.students[0]?.id || '';
+            ui.selectedStudentIds = [];
             showToast('Dados atualizados da nuvem!');
           } else {
             const pushedAt = await cloudPushVault(ui.userId, ui.vault);
             ui.lastCloudUpdatedAt = pushedAt;
             ui.cloudStatus = 'synced';
-            writeLocalMeta(ui.accountKey, { updatedAt: ui.lastLocalUpdatedAt || pushedAt, cloudUpdatedAt: pushedAt }, ui.isSharedComputer);
+            writeLocalMeta(ui.accountKey, { updatedAt: ui.lastLocalUpdatedAt || pushedAt, cloudUpdatedAt: pushedAt });
             showToast('Cofre sincronizado com o Supabase!');
           }
         } catch (err) {
@@ -440,18 +503,17 @@
         render();
       }
 
-      async function hydrateFromSupabaseUser(user, shared) {
+      async function hydrateFromSupabaseUser(user) {
         const accKey = simpleHash(user.id);
         ui.accountKey = accKey;
         ui.userId = user.id;
         ui.isDemoMode = false;
-        ui.isSharedComputer = !!shared;
+        ui.selectedStudentIds = [];
 
-        const storage = shared ? sessionStorage : localStorage;
-        const localRaw = safeGetItem(storage, VAULT_PREFIX + accKey) || safeGetItem(localStorage, VAULT_PREFIX + accKey);
+        const localRaw = safeGetItem(localStorage, VAULT_PREFIX + accKey) || safeGetItem(sessionStorage, VAULT_PREFIX + accKey);
         const localMeta = readLocalMeta(accKey);
 
-        safeSetItem(storage, ACTIVE_SESSION_KEY, JSON.stringify({ accountKey: accKey, userId: user.id, shared: !!shared }));
+        safeSetItem(localStorage, ACTIVE_SESSION_KEY, JSON.stringify({ accountKey: accKey, userId: user.id }));
 
         let remote = null;
         try {
@@ -461,24 +523,25 @@
         }
 
         if (remote && remote.data) {
+          const remoteVault = normalizeVault(remote.data);
           const remoteTs = remote.updated_at ? Date.parse(remote.updated_at) : 0;
           const localTs = localMeta.updatedAt ? Date.parse(localMeta.updatedAt) : 0;
           const knownCloudTs = localMeta.cloudUpdatedAt ? Date.parse(localMeta.cloudUpdatedAt) : 0;
 
           if (localRaw && remoteTs > knownCloudTs && localTs > knownCloudTs) {
-            ui.vault = JSON.parse(localRaw);
-            ui.conflictRemoteVault = remote.data;
+            ui.vault = normalizeVault(JSON.parse(localRaw));
+            ui.conflictRemoteVault = remoteVault;
             ui.conflictRemoteUpdatedAt = remote.updated_at;
             ui.cloudStatus = 'conflict';
             ui.modal = { type: 'syncConflict' };
           } else if (!localRaw || remoteTs >= localTs) {
-            ui.vault = remote.data;
+            ui.vault = remoteVault;
             ui.lastCloudUpdatedAt = remote.updated_at;
             ui.cloudStatus = 'synced';
-            safeSetItem(storage, VAULT_PREFIX + accKey, JSON.stringify(ui.vault));
-            writeLocalMeta(accKey, { updatedAt: remote.updated_at, cloudUpdatedAt: remote.updated_at }, !!shared);
+            safeSetItem(localStorage, VAULT_PREFIX + accKey, JSON.stringify(ui.vault));
+            writeLocalMeta(accKey, { updatedAt: remote.updated_at, cloudUpdatedAt: remote.updated_at });
           } else {
-            ui.vault = JSON.parse(localRaw);
+            ui.vault = normalizeVault(JSON.parse(localRaw));
             ui.cloudStatus = 'syncing';
             const pushedAt = await cloudPushVault(user.id, ui.vault).catch(() => null);
             if (pushedAt) {
@@ -488,7 +551,7 @@
           }
         } else {
           const baseVault = localRaw
-            ? JSON.parse(localRaw)
+            ? normalizeVault(JSON.parse(localRaw))
             : createEmptyVault({
                 name: user.user_metadata?.full_name || user.email?.split('@')[0] || 'Professor(a)',
                 title: user.user_metadata?.title || 'Prof.',
@@ -503,10 +566,10 @@
           } catch (e) {
             ui.cloudStatus = 'offline';
           }
-          safeSetItem(storage, VAULT_PREFIX + accKey, JSON.stringify(ui.vault));
+          safeSetItem(localStorage, VAULT_PREFIX + accKey, JSON.stringify(ui.vault));
         }
 
-        if (ui.vault?.teacher && user.email && !ui.vault.teacher.email) {
+        if (ui.vault?.teacher && user.email) {
           ui.vault.teacher.email = user.email;
         }
         ui.selectedClassId = ui.vault.classes[0]?.id || '';
@@ -515,13 +578,13 @@
 
       async function loadInitialSession() {
         try {
-          const sessRaw = safeGetItem(sessionStorage, ACTIVE_SESSION_KEY) || safeGetItem(localStorage, ACTIVE_SESSION_KEY);
+          const sessRaw = safeGetItem(localStorage, ACTIVE_SESSION_KEY) || safeGetItem(sessionStorage, ACTIVE_SESSION_KEY);
           const sess = sessRaw ? JSON.parse(sessRaw) : null;
 
           if (window.supabaseClient) {
             const { data } = await window.supabaseClient.auth.getSession();
             if (data?.session?.user) {
-              await hydrateFromSupabaseUser(data.session.user, sess?.shared || false);
+              await hydrateFromSupabaseUser(data.session.user);
               return;
             }
           }
@@ -531,8 +594,7 @@
             if (vRaw) {
               ui.accountKey = sess.accountKey;
               ui.isDemoMode = true;
-              ui.isSharedComputer = false;
-              ui.vault = JSON.parse(vRaw);
+              ui.vault = normalizeVault(JSON.parse(vRaw));
               ui.cloudStatus = 'local';
               ui.selectedClassId = ui.vault.classes[0]?.id || '';
               ui.selectedParecerStudentId = ui.vault.classes[0]?.students[0]?.id || '';
@@ -660,13 +722,6 @@
                   </div>
                 </div>
 
-                <label class="flex items-start gap-2.5 p-3 rounded-xl bg-[#FDF8E4] border border-[#F0DC82] cursor-pointer">
-                  <input type="checkbox" name="sharedComputer" class="mt-0.5 accent-[#1F4E3D]" />
-                  <span class="text-[11px] text-amber-950 leading-snug">
-                    <strong>Computador compartilhado da escola:</strong> manter cache apenas nesta sessão e limpar ao sair.
-                  </span>
-                </label>
-
                 <button type="submit" ${ui.isBusy ? 'disabled' : ''} class="w-full py-3 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold hover:bg-[#173b2e] transition">
                   ${ui.isBusy ? '⏳ Conectando...' : (isReg ? 'Criar Minha Área Limpa na Nuvem' : 'Entrar no Meu Painel')}
                 </button>
@@ -761,7 +816,7 @@
             </div>
 
             <div class="hidden lg:block pt-4 text-[11px] text-stone-400 px-2">
-              ${ui.isSharedComputer ? '⚠️ Modo computador compartilhado ativo' : (ui.isDemoMode ? 'ℹ️ Modo demonstrativo local' : '☁️ Sincronizado via Supabase')}
+              ${ui.isDemoMode ? 'ℹ️ Modo demonstrativo local' : '☁️ Sincronizado via Supabase'}
             </div>
           </aside>
         `;
@@ -1145,11 +1200,23 @@
         const activeCls = classes.find(c => c.id === ui.selectedClassId) || classes[0];
         const availableSubjects = (teacher.subjects && teacher.subjects.length) ? teacher.subjects : ['Disciplina'];
 
+        const sameSchoolClasses = activeCls
+          ? classes.filter(c => c.id !== activeCls.id && (
+              (activeCls.schoolId && c.schoolId === activeCls.schoolId) ||
+              (!activeCls.schoolId && c.school === activeCls.school)
+            ))
+          : [];
+
+        const validSelectedIds = activeCls
+          ? ui.selectedStudentIds.filter(id => activeCls.students.some(s => s.id === id))
+          : [];
+        const allSelected = activeCls && activeCls.students.length > 0 && validSelectedIds.length === activeCls.students.length;
+
         return `
           <div class="space-y-6">
             <div>
               <h1 class="text-2xl font-extrabold">Escolas, Turmas e Estudantes</h1>
-              <p class="text-xs text-stone-500">Inclua, edite ou exclua colégios, turmas e perfis individuais de inclusão (PEI).</p>
+              <p class="text-xs text-stone-500">Inclua, edite ou exclua colégios, turmas e perfis individuais de inclusão (PEI), com ações em lote para estudantes.</p>
             </div>
 
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
@@ -1189,12 +1256,12 @@
 
                 <div class="space-y-2">
                   ${classes.length === 0 ? `<p class="text-xs text-stone-400 py-3">Nenhuma turma cadastrada.</p>` : classes.map(c => `
-                    <div class="p-3 rounded-xl border border-[#E5E2DC] flex items-center justify-between gap-2" style="background:${c.color}44">
+                    <div class="p-3 rounded-xl border ${c.id === activeCls?.id ? 'border-[#1F4E3D] ring-1 ring-[#1F4E3D]' : 'border-[#E5E2DC]'} flex items-center justify-between gap-2 cursor-pointer" style="background:${c.color}44" data-action="select-students-class" data-id="${escapeHtml(c.id)}">
                       <div class="min-w-0">
                         <p class="text-xs font-extrabold truncate">${escapeHtml(c.name)} — ${escapeHtml(c.school)}</p>
                         <p class="text-[11px] text-stone-600">Matéria: <strong>${escapeHtml(c.subject)}</strong> • ${c.students.length} aluno(s)</p>
                       </div>
-                      <div class="flex gap-1 shrink-0">
+                      <div class="flex gap-1 shrink-0" onclick="event.stopPropagation()">
                         <button type="button" data-action="edit-class" data-id="${escapeHtml(c.id)}" class="px-2 py-1 rounded bg-white border border-stone-200 text-[11px]">✏️</button>
                         <button type="button" data-action="delete-class" data-id="${escapeHtml(c.id)}" class="px-2 py-1 rounded bg-red-50 text-red-700 text-[11px]">🗑️</button>
                       </div>
@@ -1206,7 +1273,7 @@
               <div class="bg-white rounded-2xl border border-[#E5E2DC] p-4 space-y-3">
                 <h3 class="text-sm font-extrabold">3. Estudantes e Inclusão (PEI)</h3>
                 <form id="add-student-form" class="space-y-2 bg-[#F8F7F4] p-3 rounded-xl border border-[#E5E2DC]">
-                  <select name="classId" required class="w-full px-3 py-1.5 rounded-xl border border-[#E5E2DC] bg-white text-xs font-bold">
+                  <select id="students-class-select" name="classId" required class="w-full px-3 py-1.5 rounded-xl border border-[#E5E2DC] bg-white text-xs font-bold">
                     ${classes.length === 0
                       ? `<option value="">Cadastre uma turma primeiro</option>`
                       : classes.map(c => `<option value="${escapeHtml(c.id)}" ${c.id === activeCls?.id ? 'selected' : ''}>${escapeHtml(c.name)} — ${escapeHtml(c.school)}</option>`).join('')}
@@ -1226,23 +1293,55 @@
                   <button type="submit" ${classes.length === 0 ? 'disabled' : ''} class="w-full py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold disabled:opacity-50">+ Incluir Estudante</button>
                 </form>
 
+                ${activeCls && activeCls.students.length > 0 ? `
+                  <div class="p-2.5 rounded-xl bg-[#F8F7F4] border border-[#E5E2DC] space-y-2">
+                    <div class="flex items-center justify-between gap-2">
+                      <label class="flex items-center gap-2 text-xs font-bold text-stone-700 cursor-pointer">
+                        <input type="checkbox" data-action="toggle-select-all-students" ${allSelected ? 'checked' : ''} class="accent-[#1F4E3D]" />
+                        <span>Selecionar todos (${validSelectedIds.length}/${activeCls.students.length})</span>
+                      </label>
+                      <button type="button" data-action="bulk-delete-students" ${validSelectedIds.length === 0 ? 'disabled' : ''}
+                        class="px-2.5 py-1 rounded-lg bg-red-600 text-white text-[11px] font-bold disabled:opacity-40">
+                        🗑️ Excluir (${validSelectedIds.length})
+                      </button>
+                    </div>
+                    <div class="flex gap-1.5">
+                      <select id="transfer-target-class" class="flex-1 px-2.5 py-1.5 rounded-lg border border-[#E5E2DC] bg-white text-[11px] font-semibold">
+                        ${sameSchoolClasses.length === 0
+                          ? `<option value="">Sem outra turma no mesmo colégio</option>`
+                          : sameSchoolClasses.map(tc => `<option value="${escapeHtml(tc.id)}" ${tc.id === ui.transferTargetClassId ? 'selected' : ''}>Transferir p/: ${escapeHtml(tc.name)} (${escapeHtml(tc.subject)})</option>`).join('')}
+                      </select>
+                      <button type="button" data-action="bulk-transfer-students" ${validSelectedIds.length === 0 || sameSchoolClasses.length === 0 ? 'disabled' : ''}
+                        class="px-2.5 py-1.5 rounded-lg bg-[#1F4E3D] text-white text-[11px] font-bold disabled:opacity-40 shrink-0">
+                        ↪ Transferir
+                      </button>
+                    </div>
+                  </div>
+                ` : ''}
+
                 <div class="space-y-2 max-h-[380px] overflow-y-auto pr-1">
-                  ${!activeCls || activeCls.students.length === 0 ? `<p class="text-xs text-stone-400 py-3">Nenhum estudante cadastrado.</p>` : activeCls.students.map(st => `
-                    <div class="p-2.5 rounded-xl bg-[#F8F7F4] border border-[#E5E2DC] flex items-center justify-between gap-2">
-                      <div class="min-w-0">
-                        <p class="text-xs font-bold truncate">${st.num}. ${escapeHtml(st.name)}</p>
-                        <div class="flex flex-wrap gap-1 mt-1">
-                          ${(st.pei || []).length === 0
-                            ? '<span class="text-[10px] text-stone-400">Sem especificidade PEI</span>'
-                            : (st.pei || []).map(pid => `<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 text-[10px] font-bold">${pid.toUpperCase()}</span>`).join('')}
+                  ${!activeCls || activeCls.students.length === 0 ? `<p class="text-xs text-stone-400 py-3">Nenhum estudante cadastrado.</p>` : activeCls.students.map(st => {
+                    const isChecked = validSelectedIds.includes(st.id);
+                    return `
+                      <div class="p-2.5 rounded-xl border ${isChecked ? 'border-[#1F4E3D] bg-emerald-50/40' : 'border-[#E5E2DC] bg-[#F8F7F4]'} flex items-center justify-between gap-2">
+                        <div class="flex items-center gap-2 min-w-0">
+                          <input type="checkbox" data-action="toggle-student-select" data-student-id="${escapeHtml(st.id)}" ${isChecked ? 'checked' : ''} class="accent-[#1F4E3D] shrink-0" />
+                          <div class="min-w-0">
+                            <p class="text-xs font-bold truncate">${st.num}. ${escapeHtml(st.name)}</p>
+                            <div class="flex flex-wrap gap-1 mt-1">
+                              ${(st.pei || []).length === 0
+                                ? '<span class="text-[10px] text-stone-400">Sem especificidade PEI</span>'
+                                : (st.pei || []).map(pid => `<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 text-[10px] font-bold">${pid.toUpperCase()}</span>`).join('')}
+                            </div>
+                          </div>
+                        </div>
+                        <div class="flex gap-1 shrink-0">
+                          <button type="button" data-action="edit-student" data-class-id="${escapeHtml(activeCls.id)}" data-student-id="${escapeHtml(st.id)}" class="px-2 py-1 rounded bg-white border border-stone-200 text-[11px]">✏️</button>
+                          <button type="button" data-action="delete-student" data-class-id="${escapeHtml(activeCls.id)}" data-student-id="${escapeHtml(st.id)}" class="px-2 py-1 rounded bg-red-50 text-red-700 text-[11px]">🗑️</button>
                         </div>
                       </div>
-                      <div class="flex gap-1 shrink-0">
-                        <button type="button" data-action="edit-student" data-class-id="${escapeHtml(activeCls.id)}" data-student-id="${escapeHtml(st.id)}" class="px-2 py-1 rounded bg-white border border-stone-200 text-[11px]">✏️</button>
-                        <button type="button" data-action="delete-student" data-class-id="${escapeHtml(activeCls.id)}" data-student-id="${escapeHtml(st.id)}" class="px-2 py-1 rounded bg-red-50 text-red-700 text-[11px]">🗑️</button>
-                      </div>
-                    </div>
-                  `).join('')}
+                    `;
+                  }).join('')}
                 </div>
               </div>
             </div>
@@ -1693,15 +1792,9 @@
                   <input type="text" name="name" required value="${escapeHtml(teacher.name)}" class="w-full px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs" />
                 </div>
               </div>
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <div>
-                  <label class="block text-[11px] font-bold text-stone-600 mb-1">E-mail Institucional</label>
-                  <input type="email" name="email" required value="${escapeHtml(teacher.email || '')}" class="w-full px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs" />
-                </div>
-                <div>
-                  <label class="block text-[11px] font-bold text-stone-600 mb-1">Matrícula / Registro</label>
-                  <input type="text" name="registration" value="${escapeHtml(teacher.registration || '')}" placeholder="Opcional" class="w-full px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs" />
-                </div>
+              <div>
+                <label class="block text-[11px] font-bold text-stone-600 mb-1">E-mail Institucional</label>
+                <input type="email" name="email" required value="${escapeHtml(teacher.email || '')}" class="w-full px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs" />
               </div>
               <div>
                 <label class="block text-[11px] font-bold text-stone-600 mb-1">Matéria(s) Lecionada(s)</label>
@@ -1717,9 +1810,12 @@
                   <input type="number" name="maxAbsencesDefault" value="${teacher.maxAbsencesDefault}" class="w-full px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs" />
                 </div>
               </div>
-              <div class="flex justify-end gap-2 pt-2">
-                <button type="button" data-action="close-modal" class="px-4 py-2 rounded-xl border border-[#E5E2DC] text-xs font-bold">Cancelar</button>
-                <button type="submit" ${ui.isBusy ? 'disabled' : ''} class="px-4 py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold">${ui.isBusy ? 'Salvando...' : 'Salvar Alterações'}</button>
+              <div class="flex items-center justify-between gap-2 pt-3 border-t border-stone-100">
+                <button type="button" data-action="delete-profile" ${ui.isBusy ? 'disabled' : ''} class="px-3 py-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold">🗑️ Excluir Perfil</button>
+                <div class="flex gap-2">
+                  <button type="button" data-action="close-modal" class="px-4 py-2 rounded-xl border border-[#E5E2DC] text-xs font-bold">Cancelar</button>
+                  <button type="submit" ${ui.isBusy ? 'disabled' : ''} class="px-4 py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold">${ui.isBusy ? 'Salvando...' : 'Salvar Alterações'}</button>
+                </div>
               </div>
             </form>
           `;
@@ -1842,7 +1938,6 @@
             const fd = new FormData(authForm);
             const email = String(fd.get('email') || '').trim().toLowerCase();
             const pass = String(fd.get('password') || '');
-            const shared = fd.get('sharedComputer') === 'on';
 
             if (!window.supabaseClient) {
               showToast('Supabase não inicializado. Verifique URL e chave.', true);
@@ -1864,7 +1959,7 @@
                 });
                 if (error) throw error;
                 if (data?.session?.user) {
-                  await hydrateFromSupabaseUser(data.session.user, shared);
+                  await hydrateFromSupabaseUser(data.session.user);
                   showToast(`Bem-vindo(a), ${title} ${name}! Ambiente limpo criado.`);
                 } else {
                   ui.authMode = 'login';
@@ -1873,7 +1968,7 @@
               } else {
                 const { data, error } = await window.supabaseClient.auth.signInWithPassword({ email, password: pass });
                 if (error) throw error;
-                await hydrateFromSupabaseUser(data.user, shared);
+                await hydrateFromSupabaseUser(data.user);
                 showToast('Sessão iniciada e sincronizada com a nuvem!');
               }
             } catch (err) {
@@ -1898,10 +1993,9 @@
                 const accKey = simpleHash(parsed.teacher.email || 'backup_' + Date.now());
                 ui.accountKey = accKey;
                 ui.isDemoMode = true;
-                ui.isSharedComputer = false;
-                ui.vault = parsed;
+                ui.vault = normalizeVault(parsed);
                 saveVault({ skipCloud: true });
-                safeSetItem(localStorage, ACTIVE_SESSION_KEY, JSON.stringify({ accountKey: accKey, shared: false }));
+                safeSetItem(localStorage, ACTIVE_SESSION_KEY, JSON.stringify({ accountKey: accKey }));
                 showToast('Backup restaurado localmente! Faça login na nuvem para enviar ao Supabase.');
               } catch (err) {
                 showToast('Não foi possível ler o arquivo de backup.', true);
@@ -1927,32 +2021,31 @@
               ui.accountKey = accKey;
               ui.userId = null;
               ui.isDemoMode = true;
-              ui.isSharedComputer = false;
               ui.cloudStatus = 'local';
-              ui.vault = existing ? JSON.parse(existing) : createDemoVault();
+              ui.vault = existing ? normalizeVault(JSON.parse(existing)) : createDemoVault();
               ui.selectedClassId = ui.vault.classes[0]?.id || '';
               ui.selectedParecerStudentId = ui.vault.classes[0]?.students[0]?.id || '';
+              ui.selectedStudentIds = [];
               saveVault({ skipCloud: true });
-              safeSetItem(localStorage, ACTIVE_SESSION_KEY, JSON.stringify({ accountKey: accKey, shared: false }));
+              safeSetItem(localStorage, ACTIVE_SESSION_KEY, JSON.stringify({ accountKey: accKey }));
               showToast('Perfil demonstrativo da Profa. Renata carregado!');
             } else if (act === 'sync-now') {
               await syncNow();
             } else if (act === 'resolve-conflict') {
               const choice = el.getAttribute('data-choice');
               if (choice === 'cloud' && ui.conflictRemoteVault) {
-                ui.vault = ui.conflictRemoteVault;
+                ui.vault = normalizeVault(ui.conflictRemoteVault);
                 ui.lastCloudUpdatedAt = ui.conflictRemoteUpdatedAt;
                 ui.cloudStatus = 'synced';
-                const storage = ui.isSharedComputer ? sessionStorage : localStorage;
-                safeSetItem(storage, VAULT_PREFIX + ui.accountKey, JSON.stringify(ui.vault));
-                writeLocalMeta(ui.accountKey, { updatedAt: ui.conflictRemoteUpdatedAt, cloudUpdatedAt: ui.conflictRemoteUpdatedAt }, ui.isSharedComputer);
+                safeSetItem(localStorage, VAULT_PREFIX + ui.accountKey, JSON.stringify(ui.vault));
+                writeLocalMeta(ui.accountKey, { updatedAt: ui.conflictRemoteUpdatedAt, cloudUpdatedAt: ui.conflictRemoteUpdatedAt });
                 showToast('Versão da nuvem aplicada!');
               } else {
                 const pushedAt = await cloudPushVault(ui.userId, ui.vault).catch(() => null);
                 if (pushedAt) {
                   ui.lastCloudUpdatedAt = pushedAt;
                   ui.cloudStatus = 'synced';
-                  writeLocalMeta(ui.accountKey, { updatedAt: pushedAt, cloudUpdatedAt: pushedAt }, ui.isSharedComputer);
+                  writeLocalMeta(ui.accountKey, { updatedAt: pushedAt, cloudUpdatedAt: pushedAt });
                   showToast('Versão deste aparelho enviada para a nuvem!');
                 }
               }
@@ -1965,10 +2058,6 @@
               if (window.supabaseClient && !ui.isDemoMode) {
                 try { await window.supabaseClient.auth.signOut(); } catch (e) {}
               }
-              if (ui.isSharedComputer && ui.accountKey) {
-                safeRemoveItem(sessionStorage, VAULT_PREFIX + ui.accountKey);
-                safeRemoveItem(sessionStorage, getMetaKey(ui.accountKey));
-              }
               safeRemoveItem(sessionStorage, ACTIVE_SESSION_KEY);
               safeRemoveItem(localStorage, ACTIVE_SESSION_KEY);
               ui.accountKey = null;
@@ -1976,7 +2065,43 @@
               ui.isDemoMode = false;
               ui.vault = null;
               ui.modal = null;
+              ui.selectedStudentIds = [];
               render();
+            } else if (act === 'delete-profile') {
+              const confirmed = confirm('Tem certeza de que deseja excluir este perfil? Os dados locais deste cofre serão apagados.');
+              if (!confirmed) return;
+              clearTimeout(ui._cloudSaveTimer);
+              ui.isBusy = true;
+              render();
+              try {
+                if (window.supabaseClient && !ui.isDemoMode && ui.userId) {
+                  const deleteCloud = confirm('Deseja também remover o cofre salvo na nuvem (Supabase)?');
+                  if (deleteCloud) {
+                    await cloudDeleteVault(ui.userId);
+                  }
+                  try { await window.supabaseClient.auth.signOut(); } catch (e) {}
+                }
+                if (ui.accountKey) {
+                  safeRemoveItem(localStorage, VAULT_PREFIX + ui.accountKey);
+                  safeRemoveItem(sessionStorage, VAULT_PREFIX + ui.accountKey);
+                  safeRemoveItem(localStorage, getMetaKey(ui.accountKey));
+                  safeRemoveItem(sessionStorage, getMetaKey(ui.accountKey));
+                }
+                safeRemoveItem(localStorage, ACTIVE_SESSION_KEY);
+                safeRemoveItem(sessionStorage, ACTIVE_SESSION_KEY);
+                ui.accountKey = null;
+                ui.userId = null;
+                ui.isDemoMode = false;
+                ui.vault = null;
+                ui.modal = null;
+                ui.selectedStudentIds = [];
+                showToast('Perfil excluído.');
+              } catch (err) {
+                showToast(err?.message || 'Erro ao excluir o perfil.', true);
+              } finally {
+                ui.isBusy = false;
+                render();
+              }
             } else if (act === 'export-backup') {
               const blob = new Blob([JSON.stringify(ui.vault, null, 2)], { type: 'application/json' });
               const a = document.createElement('a');
@@ -1989,9 +2114,61 @@
               render();
             } else if (act === 'select-class-and-go') {
               ui.selectedClassId = el.getAttribute('data-class-id');
+              ui.selectedStudentIds = [];
               ui.turmasSubTab = el.getAttribute('data-subtab') || 'chamada';
               ui.activeTab = 'turmas';
               render();
+            } else if (act === 'select-students-class') {
+              ui.selectedClassId = el.getAttribute('data-id');
+              ui.selectedStudentIds = [];
+              ui.transferTargetClassId = '';
+              render();
+            } else if (act === 'toggle-student-select') {
+              const stId = el.getAttribute('data-student-id');
+              if (ui.selectedStudentIds.includes(stId)) {
+                ui.selectedStudentIds = ui.selectedStudentIds.filter(id => id !== stId);
+              } else {
+                ui.selectedStudentIds.push(stId);
+              }
+              render();
+            } else if (act === 'toggle-select-all-students') {
+              const cls = ui.vault.classes.find(c => c.id === ui.selectedClassId) || ui.vault.classes[0];
+              if (!cls) return;
+              const allIds = cls.students.map(s => s.id);
+              const allChecked = allIds.length > 0 && allIds.every(id => ui.selectedStudentIds.includes(id));
+              ui.selectedStudentIds = allChecked ? [] : allIds;
+              render();
+            } else if (act === 'bulk-delete-students') {
+              const cls = ui.vault.classes.find(c => c.id === ui.selectedClassId) || ui.vault.classes[0];
+              if (!cls || ui.selectedStudentIds.length === 0) return;
+              const count = ui.selectedStudentIds.length;
+              if (!confirm(`Excluir ${count} estudante(s) selecionado(s) da turma ${cls.name}?`)) return;
+              const toRemove = new Set(ui.selectedStudentIds);
+              cls.students = cls.students.filter(s => !toRemove.has(s.id));
+              renumberStudents(cls);
+              ui.selectedStudentIds = [];
+              saveVault();
+              showToast(`${count} estudante(s) excluído(s)!`);
+            } else if (act === 'bulk-transfer-students') {
+              const cls = ui.vault.classes.find(c => c.id === ui.selectedClassId) || ui.vault.classes[0];
+              const targetId = document.getElementById('transfer-target-class')?.value || ui.transferTargetClassId;
+              const targetCls = ui.vault.classes.find(c => c.id === targetId);
+              if (!cls || !targetCls || ui.selectedStudentIds.length === 0) return;
+              const sameSchool = (cls.schoolId && targetCls.schoolId === cls.schoolId) || (!cls.schoolId && targetCls.school === cls.school);
+              if (!sameSchool) {
+                showToast('Só é possível transferir alunos para turmas do mesmo colégio.', true);
+                return;
+              }
+              const toMoveSet = new Set(ui.selectedStudentIds);
+              const moving = cls.students.filter(s => toMoveSet.has(s.id));
+              cls.students = cls.students.filter(s => !toMoveSet.has(s.id));
+              targetCls.students.push(...moving);
+              renumberStudents(cls);
+              renumberStudents(targetCls);
+              ui.selectedStudentIds = [];
+              ui.transferTargetClassId = targetCls.id;
+              saveVault();
+              showToast(`${moving.length} estudante(s) transferido(s) para ${targetCls.name}!`);
             } else if (act === 'set-turmas-subtab') {
               ui.turmasSubTab = el.getAttribute('data-subtab');
               render();
@@ -2188,6 +2365,7 @@
               }
             } else if (act === 'delete-class') {
               ui.vault.classes = ui.vault.classes.filter(c => c.id !== el.getAttribute('data-id'));
+              ui.selectedStudentIds = [];
               saveVault(); render();
             } else if (act === 'edit-class') {
               const c = ui.vault.classes.find(x => x.id === el.getAttribute('data-id'));
@@ -2200,7 +2378,13 @@
               }
             } else if (act === 'delete-student') {
               const c = ui.vault.classes.find(x => x.id === el.getAttribute('data-class-id'));
-              if (c) { c.students = c.students.filter(s => s.id !== el.getAttribute('data-student-id')); saveVault(); render(); }
+              const stId = el.getAttribute('data-student-id');
+              if (c) {
+                c.students = c.students.filter(s => s.id !== stId);
+                renumberStudents(c);
+                ui.selectedStudentIds = ui.selectedStudentIds.filter(id => id !== stId);
+                saveVault(); render();
+              }
             } else if (act === 'edit-student') {
               const c = ui.vault.classes.find(x => x.id === el.getAttribute('data-class-id'));
               const st = c?.students.find(s => s.id === el.getAttribute('data-student-id'));
@@ -2223,8 +2407,21 @@
           };
         });
 
+        const transferSel = document.getElementById('transfer-target-class');
+        if (transferSel) transferSel.onchange = (e) => { ui.transferTargetClassId = e.target.value; };
+
+        const studentsClsSel = document.getElementById('students-class-select');
+        if (studentsClsSel) {
+          studentsClsSel.onchange = (e) => {
+            ui.selectedClassId = e.target.value;
+            ui.selectedStudentIds = [];
+            ui.transferTargetClassId = '';
+            render();
+          };
+        }
+
         const turmaSel = document.getElementById('turma-selector');
-        if (turmaSel) turmaSel.onchange = (e) => { ui.selectedClassId = e.target.value; render(); };
+        if (turmaSel) turmaSel.onchange = (e) => { ui.selectedClassId = e.target.value; ui.selectedStudentIds = []; render(); };
 
         const attDateInp = document.getElementById('att-date-input');
         if (attDateInp) attDateInp.onchange = (e) => { ui.attendanceDate = e.target.value; render(); };
@@ -2338,6 +2535,7 @@
             const newCls = { id: 'cls-' + Date.now(), name, schoolId, school: sc?.name || 'Colégio', subject, color: colors[ui.vault.classes.length % colors.length], students: [], attendanceHistory: [] };
             ui.vault.classes.push(newCls);
             ui.selectedClassId = newCls.id;
+            ui.selectedStudentIds = [];
             if (!ui.vault.currentExam.classId) ui.vault.currentExam.classId = newCls.id;
             saveVault(); showToast('Turma adicionada!');
           };
@@ -2355,6 +2553,7 @@
             if (!cls || !studentName) return;
             const newStudent = { id: 'st-' + Date.now(), num: cls.students.length + 1, name: studentName, b1: null, b2: null, b3: null, b4: null, pei, notes: [] };
             cls.students.push(newStudent);
+            renumberStudents(cls);
             ui.selectedClassId = classId;
             if (!ui.selectedParecerStudentId) ui.selectedParecerStudentId = newStudent.id;
             saveVault(); showToast('Estudante cadastrado!');
@@ -2396,7 +2595,7 @@
             ui.vault.teacher.title = String(fd.get('title'));
             ui.vault.teacher.name = String(fd.get('name')).trim();
             ui.vault.teacher.email = newEmail;
-            ui.vault.teacher.registration = String(fd.get('registration') || '').trim();
+            delete ui.vault.teacher.registration;
             ui.vault.teacher.subjects = newSubjects.length ? newSubjects : [];
             ui.vault.teacher.passingGrade = Number(fd.get('passingGrade')) || 6.0;
             ui.vault.teacher.maxAbsencesDefault = Number(fd.get('maxAbsencesDefault')) || 20;
@@ -2414,8 +2613,7 @@
                   data: {
                     full_name: ui.vault.teacher.name,
                     title: ui.vault.teacher.title,
-                    subjects: ui.vault.teacher.subjects,
-                    registration: ui.vault.teacher.registration
+                    subjects: ui.vault.teacher.subjects
                   }
                 };
                 if (newEmail && newEmail !== oldEmail) {
@@ -2478,7 +2676,7 @@
       }
 
       if (window.supabaseClient) {
-        window.supabaseClient.auth.onAuthStateChange((event, session) => {
+        window.supabaseClient.auth.onAuthStateChange((event) => {
           if (event === 'SIGNED_OUT' && !ui.isDemoMode) {
             ui.accountKey = null;
             ui.userId = null;
@@ -2501,3 +2699,4 @@
   </script>
 </body>
 </html>
+
