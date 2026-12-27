@@ -91,6 +91,15 @@
         const code = err.code ? ` [${err.code}]` : '';
         return `${msg}${code}`;
       }
+      function getClassSubjects(cls) {
+        if (!cls) return [];
+        if (Array.isArray(cls.subjects) && cls.subjects.length > 0) return cls.subjects;
+        return cls.subject ? [cls.subject] : [];
+      }
+      function formatClassSubjects(cls) {
+        const list = getClassSubjects(cls);
+        return list.length ? list.join(' • ') : 'Disciplina';
+      }
 
       function createDefaultHeaders() {
         return {
@@ -157,7 +166,7 @@
         const name = profile?.name || 'Renata Moraes';
         const title = profile?.title || 'Profa.';
         const email = profile?.email || 'renata.moraes@escola.edu.br';
-        const subjects = profile?.subjects?.length ? profile.subjects : ['Matemática'];
+        const subjects = profile?.subjects?.length ? profile.subjects : ['Matemática', 'Geometria'];
         const mainSubj = subjects[0];
 
         const s1Students = [
@@ -185,6 +194,7 @@
             schoolId: 'sch-1',
             school: 'Colégio Horizonte',
             subject: mainSubj,
+            subjects: subjects.length > 1 ? [subjects[0], subjects[1]] : [mainSubj],
             color: '#F5E6A8',
             students: s1Students,
             attendanceHistory: [
@@ -198,6 +208,7 @@
             schoolId: 'sch-1',
             school: 'Colégio Horizonte',
             subject: mainSubj,
+            subjects: [mainSubj],
             color: '#D7EAD9',
             students: s2Students,
             attendanceHistory: [
@@ -210,6 +221,7 @@
             schoolId: 'sch-2',
             school: 'E. E. Lúcia Campos',
             subject: subjects[1] || mainSubj,
+            subjects: [subjects[1] || mainSubj],
             color: '#E3DFF5',
             students: [
               { id: 'st-31', num: 1, name: 'Helena Rocha', b1: 8.5, b2: 8.0, b3: null, b4: null, hasPei: false, pei: [], notes: [] },
@@ -313,12 +325,17 @@
           maxAbsencesDefault: Number(t.maxAbsencesDefault) || 20
         };
         const schools = Array.isArray(rawVault.schools) ? rawVault.schools : [];
-        const classes = Array.isArray(rawVault.classes) ? rawVault.classes.map((c, idx) => {
+        const classes = Array.isArray(rawVault.classes) ? rawVault.classes.map((c) => {
           const matchedSchool = schools.find(s => s.id === c.schoolId || s.name === c.school);
+          const subjList = Array.isArray(c.subjects) && c.subjects.length
+            ? c.subjects
+            : (c.subject ? [c.subject] : []);
           return {
             ...c,
             schoolId: matchedSchool?.id || c.schoolId || '',
             school: matchedSchool?.name || c.school || 'Colégio',
+            subjects: subjList,
+            subject: subjList[0] || c.subject || 'Disciplina',
             students: Array.isArray(c.students) ? c.students.map((s, sIdx) => {
               const peiArr = Array.isArray(s.pei) ? s.pei : [];
               return {
@@ -360,7 +377,7 @@
 
       function adaptQuestionsForPei(questions, peiIds, studentName) {
         const set = new Set(Array.isArray(peiIds) ? peiIds : []);
-        return (questions || []).map((q, idx) => {
+        return (questions || []).map((q) => {
           let stmt = String(q.statement || '');
           const steps = [];
 
@@ -438,7 +455,7 @@
         ui._toastTimer = setTimeout(() => {
           ui.toast = null;
           render();
-        }, 4800);
+        }, 5000);
       }
 
       function getMetaKey(accountKey) { return META_PREFIX + accountKey; }
@@ -913,7 +930,7 @@
                   </span>
                   <h2 class="text-xl font-extrabold">${escapeHtml(nextCls.name)} — ${escapeHtml(nextCls.school)}</h2>
                   <p class="text-xs text-emerald-100">
-                    Matéria: <strong>${escapeHtml(nextCls.subject)}</strong> • Conteúdo: ${escapeHtml(nextSched?.planTitle || 'Planejamento da semana')}
+                    Matéria(s): <strong>${escapeHtml(formatClassSubjects(nextCls))}</strong> • Conteúdo: ${escapeHtml(nextSched?.planTitle || 'Planejamento da semana')}
                   </p>
                 </div>
                 <div class="flex flex-wrap gap-2 shrink-0">
@@ -962,7 +979,7 @@
                             <span class="px-2 py-0.5 rounded-md text-[11px] font-extrabold" style="background:${c?.color || '#F5E6A8'}">${escapeHtml(c?.name || 'Turma')}</span>
                             <span class="text-xs font-bold text-stone-700">${escapeHtml(sc.day)} • ${escapeHtml(sc.time)}</span>
                           </div>
-                          <p class="text-xs text-stone-600 mt-1 truncate">${escapeHtml(c?.school || '')} • ${escapeHtml(c?.subject || '')}</p>
+                          <p class="text-xs text-stone-600 mt-1 truncate">${escapeHtml(c?.school || '')} • ${escapeHtml(formatClassSubjects(c))}</p>
                         </div>
                         <span class="text-[11px] font-semibold px-2 py-1 rounded-lg ${sc.hasPlan ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-800 border border-dashed border-amber-300'}">
                           ${sc.hasPlan ? escapeHtml(sc.planTitle || 'Com plano') : 'Sem plano'}
@@ -1028,7 +1045,7 @@
                               <button type="button" data-action="delete-schedule" data-id="${escapeHtml(sc.id)}" title="Remover horário" class="text-[10px] text-stone-500 hover:text-red-600">✕</button>
                             </div>
                             <p class="text-[10px] font-bold text-stone-700 truncate">${escapeHtml(c?.school || '')}</p>
-                            <p class="text-[10px] text-stone-600 mt-0.5">${escapeHtml(sc.time)} • ${escapeHtml(c?.subject || '')}</p>
+                            <p class="text-[10px] text-stone-600 mt-0.5">${escapeHtml(sc.time)} • ${escapeHtml(formatClassSubjects(c))}</p>
                             <p class="text-[10px] mt-1.5 font-semibold ${sc.hasPlan ? 'text-[#1F4E3D]' : 'text-amber-900'}">
                               ${sc.hasPlan ? '✓ ' + escapeHtml(sc.planTitle) : '⚠️ Sem plano'}
                             </p>
@@ -1066,13 +1083,13 @@
                   <select id="turma-selector" class="mt-0.5 px-3.5 py-2 rounded-xl border border-[#E5E2DC] bg-[#F8F7F4] text-sm font-extrabold text-[#1C1B18]">
                     ${classes.map(c => `
                       <option value="${escapeHtml(c.id)}" ${c.id === cls.id ? 'selected' : ''}>
-                        ${escapeHtml(c.name)} — ${escapeHtml(c.school)} (${escapeHtml(c.subject)})
+                        ${escapeHtml(c.name)} — ${escapeHtml(c.school)} (${escapeHtml(formatClassSubjects(c))})
                       </option>
                     `).join('')}
                   </select>
                 </div>
                 <div class="px-3 py-1.5 rounded-xl bg-[#F3F1EC] text-xs font-semibold text-stone-700">
-                  👥 ${cls.students.length} estudantes • Matéria: <strong>${escapeHtml(cls.subject)}</strong>
+                  👥 ${cls.students.length} estudantes • Matéria(s): <strong>${escapeHtml(formatClassSubjects(cls))}</strong>
                 </div>
               </div>
 
@@ -1269,7 +1286,7 @@
           <div class="space-y-6">
             <div>
               <h1 class="text-2xl font-extrabold">Escolas, Turmas e Estudantes</h1>
-              <p class="text-xs text-stone-500">Inclua, edite ou exclua colégios, turmas e perfis individuais de inclusão (PEI), com ações em lote para estudantes.</p>
+              <p class="text-xs text-stone-500">Inclua, edite ou exclua colégios, turmas (com 1 ou mais matérias) e perfis individuais de inclusão (PEI), com ações em lote.</p>
             </div>
 
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
@@ -1301,9 +1318,17 @@
                       ? `<option value="">Cadastre um colégio primeiro</option>`
                       : schools.map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}</option>`).join('')}
                   </select>
-                  <select name="subject" required class="w-full px-3 py-1.5 rounded-xl border border-[#E5E2DC] bg-white text-xs">
-                    ${availableSubjects.map(sub => `<option value="${escapeHtml(sub)}">Matéria: ${escapeHtml(sub)}</option>`).join('')}
-                  </select>
+                  <div>
+                    <p class="text-[10px] font-bold text-stone-500 mb-1">Matéria(s) nesta turma (pode marcar mais de uma):</p>
+                    <div class="flex flex-wrap gap-1.5">
+                      ${availableSubjects.map((sub, i) => `
+                        <label class="flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-stone-200 text-[11px] cursor-pointer">
+                          <input type="checkbox" name="subjects" value="${escapeHtml(sub)}" ${i === 0 ? 'checked' : ''} class="accent-[#1F4E3D]" />
+                          <span>${escapeHtml(sub)}</span>
+                        </label>
+                      `).join('')}
+                    </div>
+                  </div>
                   <button type="submit" ${schools.length === 0 ? 'disabled' : ''} class="w-full py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold disabled:opacity-50">+ Adicionar Turma</button>
                 </form>
 
@@ -1312,7 +1337,7 @@
                     <div class="p-3 rounded-xl border ${c.id === activeCls?.id ? 'border-[#1F4E3D] ring-1 ring-[#1F4E3D]' : 'border-[#E5E2DC]'} flex items-center justify-between gap-2 cursor-pointer" style="background:${c.color}44" data-action="select-students-class" data-id="${escapeHtml(c.id)}">
                       <div class="min-w-0">
                         <p class="text-xs font-extrabold truncate">${escapeHtml(c.name)} — ${escapeHtml(c.school)}</p>
-                        <p class="text-[11px] text-stone-600">Matéria: <strong>${escapeHtml(c.subject)}</strong> • ${c.students.length} aluno(s)</p>
+                        <p class="text-[11px] text-stone-600">Matéria(s): <strong>${escapeHtml(formatClassSubjects(c))}</strong> • ${c.students.length} aluno(s)</p>
                       </div>
                       <div class="flex gap-1 shrink-0" onclick="event.stopPropagation()">
                         <button type="button" data-action="edit-class" data-id="${escapeHtml(c.id)}" class="px-2 py-1 rounded bg-white border border-stone-200 text-[11px]">✏️</button>
@@ -1367,7 +1392,7 @@
                       <select id="transfer-target-class" class="flex-1 px-2.5 py-1.5 rounded-lg border border-[#E5E2DC] bg-white text-[11px] font-semibold">
                         ${sameSchoolClasses.length === 0
                           ? `<option value="">Sem outra turma no mesmo colégio</option>`
-                          : sameSchoolClasses.map(tc => `<option value="${escapeHtml(tc.id)}" ${tc.id === ui.transferTargetClassId ? 'selected' : ''}>Transferir p/: ${escapeHtml(tc.name)} (${escapeHtml(tc.subject)})</option>`).join('')}
+                          : sameSchoolClasses.map(tc => `<option value="${escapeHtml(tc.id)}" ${tc.id === ui.transferTargetClassId ? 'selected' : ''}>Transferir p/: ${escapeHtml(tc.name)} (${escapeHtml(formatClassSubjects(tc))})</option>`).join('')}
                       </select>
                       <button type="button" data-action="bulk-transfer-students" ${validSelectedIds.length === 0 || sameSchoolClasses.length === 0 ? 'disabled' : ''}
                         class="px-2.5 py-1.5 rounded-lg bg-[#1F4E3D] text-white text-[11px] font-bold disabled:opacity-40 shrink-0">
@@ -1413,7 +1438,7 @@
       function renderPlanosProvasView() {
         const { teacher, classes, currentExam, regularHeader, adaptedHeader, schoolTemplates } = ui.vault;
         const targetCls = classes.find(c => c.id === currentExam.classId) || classes[0];
-        const activeSubject = targetCls?.subject || teacher.subjects?.[0] || 'Disciplina';
+        const activeSubject = formatClassSubjects(targetCls) || teacher.subjects?.[0] || 'Disciplina';
         const classStudents = targetCls?.students || [];
         const selectedStudent = classStudents.find(s => s.id === currentExam.studentId) || classStudents[0] || null;
         const adaptedForStudent = selectedStudent && currentExam.adaptedForStudentId === selectedStudent.id;
@@ -1459,7 +1484,7 @@
                     <select id="exam-class-select" class="w-full px-2.5 py-2 rounded-xl border border-[#E5E2DC] text-xs font-bold bg-white">
                       ${classes.length === 0
                         ? `<option value="">Sem turma cadastrada</option>`
-                        : classes.map(c => `<option value="${escapeHtml(c.id)}" ${c.id === targetCls?.id ? 'selected' : ''}>${escapeHtml(c.name)} — ${escapeHtml(c.school)}</option>`).join('')}
+                        : classes.map(c => `<option value="${escapeHtml(c.id)}" ${c.id === targetCls?.id ? 'selected' : ''}>${escapeHtml(c.name)} — ${escapeHtml(c.school)} (${escapeHtml(formatClassSubjects(c))})</option>`).join('')}
                     </select>
                   </div>
                   <div>
@@ -1698,7 +1723,7 @@
                 <p class="text-xs text-stone-500">O nome do estudante é substituído pelo código <strong>${anonCode}</strong> antes do envio à IA e restaurado automaticamente ao final.</p>
               </div>
               <select id="parecer-class-select" class="px-3.5 py-2 rounded-xl border border-[#E5E2DC] bg-white text-xs font-extrabold">
-                ${classes.map(c => `<option value="${escapeHtml(c.id)}" ${c.id === cls.id ? 'selected' : ''}>${escapeHtml(c.name)} — ${escapeHtml(c.school)}</option>`).join('')}
+                ${classes.map(c => `<option value="${escapeHtml(c.id)}" ${c.id === cls.id ? 'selected' : ''}>${escapeHtml(c.name)} — ${escapeHtml(c.school)} (${escapeHtml(formatClassSubjects(c))})</option>`).join('')}
               </select>
             </div>
 
@@ -1853,6 +1878,35 @@
               </div>
             </div>
           `;
+        } else if (ui.modal.type === 'editClassSubjects') {
+          const cls = classes.find(c => c.id === ui.modal.classId);
+          if (!cls) return '';
+          const availableSubjects = (teacher.subjects && teacher.subjects.length) ? teacher.subjects : ['Disciplina'];
+          const currentSubs = getClassSubjects(cls);
+          title = `Editar Turma e Matérias — ${cls.school}`;
+          body = `
+            <form id="edit-class-form" data-class-id="${escapeHtml(cls.id)}" class="space-y-3">
+              <div>
+                <label class="block text-[11px] font-bold text-stone-600 mb-1">Nome da Turma</label>
+                <input type="text" name="className" required value="${escapeHtml(cls.name)}" class="w-full px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs" />
+              </div>
+              <div>
+                <p class="text-[11px] font-bold text-stone-600 mb-1">Matéria(s) Lecionada(s) Nesta Turma</p>
+                <div class="flex flex-wrap gap-1.5">
+                  ${availableSubjects.map(sub => `
+                    <label class="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#F8F7F4] border border-stone-200 text-xs cursor-pointer">
+                      <input type="checkbox" name="subjects" value="${escapeHtml(sub)}" ${currentSubs.includes(sub) ? 'checked' : ''} class="accent-[#1F4E3D]" />
+                      <span>${escapeHtml(sub)}</span>
+                    </label>
+                  `).join('')}
+                </div>
+              </div>
+              <div class="flex justify-end gap-2 pt-2">
+                <button type="button" data-action="close-modal" class="px-4 py-2 rounded-xl border border-[#E5E2DC] text-xs font-bold">Cancelar</button>
+                <button type="submit" class="px-4 py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold">Salvar</button>
+              </div>
+            </form>
+          `;
         } else if (ui.modal.type === 'editStudentPei') {
           const cls = classes.find(c => c.id === ui.modal.classId);
           const st = cls?.students.find(s => s.id === ui.modal.studentId);
@@ -1971,7 +2025,7 @@
               <div>
                 <label class="block text-[11px] font-bold text-stone-600 mb-1">Turma e Colégio</label>
                 <select name="classId" class="w-full px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs bg-white">
-                  ${classes.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)} — ${escapeHtml(c.school)} (${escapeHtml(c.subject)})</option>`).join('')}
+                  ${classes.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)} — ${escapeHtml(c.school)} (${escapeHtml(formatClassSubjects(c))})</option>`).join('')}
                 </select>
               </div>
               <div>
@@ -2462,7 +2516,7 @@
               const grades = calcStudentGrades(st, ui.vault.teacher.passingGrade);
               const abs = getStudentBimesterAbsences(cls, st.id);
               const notesText = (st.notes || []).join(' ') || 'Participa das propostas desenvolvidas em sala de aula.';
-              ui.generatedParecer = `No decorrer do período letivo na disciplina de ${cls.subject} (${cls.school} — ${cls.name}), o(a) estudante ${st.name} apresentou média parcial de ${grades.avg.replace('.', ',')} (1º Bim.: ${formatNumberBR(st.b1) || '-'}; 2º Bim.: ${formatNumberBR(st.b2) || '-'}; 3º Bim.: ${formatNumberBR(st.b3) || '-'}; 4º Bim.: ${formatNumberBR(st.b4) || '-'}) e registrou ${abs.total} falta(s) acumulada(s) (1ºB: ${abs['1º bim.']}, 2ºB: ${abs['2º bim.']}, 3ºB: ${abs['3º bim.']}, 4ºB: ${abs['4º bim.']}). Em relação ao acompanhamento pedagógico: ${notesText} Seguiremos fortalecendo a autonomia e o acompanhamento contínuo nas próximas etapas.`;
+              ui.generatedParecer = `No decorrer do período letivo na disciplina de ${formatClassSubjects(cls)} (${cls.school} — ${cls.name}), o(a) estudante ${st.name} apresentou média parcial de ${grades.avg.replace('.', ',')} (1º Bim.: ${formatNumberBR(st.b1) || '-'}; 2º Bim.: ${formatNumberBR(st.b2) || '-'}; 3º Bim.: ${formatNumberBR(st.b3) || '-'}; 4º Bim.: ${formatNumberBR(st.b4) || '-'}) e registrou ${abs.total} falta(s) acumulada(s) (1ºB: ${abs['1º bim.']}, 2ºB: ${abs['2º bim.']}, 3ºB: ${abs['3º bim.']}, 4ºB: ${abs['4º bim.']}). Em relação ao acompanhamento pedagógico: ${notesText} Seguiremos fortalecendo a autonomia e o acompanhamento contínuo nas próximas etapas.`;
               render();
               showToast('Parecer descritivo gerado com privacidade!');
             } else if (act === 'copy-parecer') {
@@ -2503,14 +2557,8 @@
               ui.selectedStudentIds = [];
               saveVault(); render();
             } else if (act === 'edit-class') {
-              const c = ui.vault.classes.find(x => x.id === el.getAttribute('data-id'));
-              if (c) {
-                const novoNome = prompt('Nome da turma:', c.name);
-                if (novoNome && novoNome.trim()) c.name = novoNome.trim();
-                const novaMat = prompt('Matéria desta turma:', c.subject);
-                if (novaMat && novaMat.trim()) c.subject = novaMat.trim();
-                saveVault(); render();
-              }
+              ui.modal = { type: 'editClassSubjects', classId: el.getAttribute('data-id') };
+              render();
             } else if (act === 'delete-student') {
               const c = ui.vault.classes.find(x => x.id === el.getAttribute('data-class-id'));
               const stId = el.getAttribute('data-student-id');
@@ -2541,6 +2589,27 @@
             }
           };
         });
+
+        const editClassForm = document.getElementById('edit-class-form');
+        if (editClassForm) {
+          editClassForm.onsubmit = (e) => {
+            e.preventDefault();
+            const fd = new FormData(editClassForm);
+            const clsId = editClassForm.getAttribute('data-class-id');
+            const cls = ui.vault.classes.find(c => c.id === clsId);
+            if (!cls) return;
+            const novoNome = String(fd.get('className') || '').trim();
+            const chosenSubs = fd.getAll('subjects').map(String).filter(Boolean);
+            if (novoNome) cls.name = novoNome;
+            if (chosenSubs.length > 0) {
+              cls.subjects = chosenSubs;
+              cls.subject = chosenSubs[0];
+            }
+            ui.modal = null;
+            saveVault();
+            showToast('Turma e matérias atualizadas!');
+          };
+        }
 
         const editStudentForm = document.getElementById('edit-student-form');
         if (editStudentForm) {
@@ -2711,10 +2780,22 @@
             const fd = new FormData(addClassForm);
             const name = String(fd.get('className') || '').trim();
             const schoolId = String(fd.get('schoolId'));
-            const subject = String(fd.get('subject'));
+            const chosenSubs = fd.getAll('subjects').map(String).filter(Boolean);
+            const fallbackSub = ui.vault.teacher.subjects?.[0] || 'Disciplina';
+            const subjectsList = chosenSubs.length ? chosenSubs : [fallbackSub];
             const sc = ui.vault.schools.find(s => s.id === schoolId);
             const colors = ['#F5E6A8', '#D7EAD9', '#E3DFF5', '#FADBD8'];
-            const newCls = { id: 'cls-' + Date.now(), name, schoolId, school: sc?.name || 'Colégio', subject, color: colors[ui.vault.classes.length % colors.length], students: [], attendanceHistory: [] };
+            const newCls = {
+              id: 'cls-' + Date.now(),
+              name,
+              schoolId,
+              school: sc?.name || 'Colégio',
+              subject: subjectsList[0],
+              subjects: subjectsList,
+              color: colors[ui.vault.classes.length % colors.length],
+              students: [],
+              attendanceHistory: []
+            };
             ui.vault.classes.push(newCls);
             ui.selectedClassId = newCls.id;
             ui.selectedStudentIds = [];
@@ -2786,7 +2867,10 @@
             ui.vault.teacher.maxAbsencesDefault = Number(fd.get('maxAbsencesDefault')) || 20;
 
             if (oldSubjects.length === 1 && ui.vault.teacher.subjects.length === 1) {
-              ui.vault.classes.forEach(c => { c.subject = ui.vault.teacher.subjects[0]; });
+              ui.vault.classes.forEach(c => {
+                c.subject = ui.vault.teacher.subjects[0];
+                c.subjects = [ui.vault.teacher.subjects[0]];
+              });
             }
 
             let emailNotice = '';
@@ -2884,4 +2968,3 @@
   </script>
 </body>
 </html>
-
