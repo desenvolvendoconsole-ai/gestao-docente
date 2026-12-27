@@ -1,0 +1,2436 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gestão Docente Inteligente</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #F8F7F4;
+      color: #1C1B18;
+    }
+    @media print {
+      .no-print { display: none !important; }
+      body { background: #FFFFFF !important; }
+      #print-area {
+        box-shadow: none !important;
+        border: none !important;
+        padding: 0 !important;
+        width: 100% !important;
+      }
+    }
+    /* Scrollbar discreta */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #F3F1EC; }
+    ::-webkit-scrollbar-thumb { background: #D1CDC2; border-radius: 999px; }
+  </style>
+</head>
+<body class="min-h-screen antialiased selection:bg-[#1F4E3D] selection:text-white">
+  <div id="app"></div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // CONSTANTES E CONFIGURAÇÕES GLOBAIS
+      // =========================================================================
+      const ACCOUNTS_KEY = 'gdi_accounts_v4';
+      const ACTIVE_SESSION_KEY = 'gdi_active_session_v4';
+      const VAULT_PREFIX = 'gdi_vault_v4_';
+      const DAYS_OF_WEEK = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
+      const PEI_CONDITIONS = [
+        { id: 'tdah', label: 'TDAH', desc: 'Enunciados objetivos, negrito em comandos-chave, 1 comando por etapa.' },
+        { id: 'tea', label: 'TEA (Autismo)', desc: 'Linguagem literal, sem ambiguidades ou metáforas, estrutura previsível.' },
+        { id: 'dislexia', label: 'Dislexia', desc: 'Frases curtas, espaçamento amplo, evitar dupla negação.' },
+        { id: 'discalculia', label: 'Discalculia', desc: 'Apoio visual/contextual nas operações e passos intermediários claros.' },
+        { id: 'ansiedade', label: 'Ansiedade Escolar', desc: 'Tom acolhedor, progressão gradual de dificuldade sem sobrecarga.' }
+      ];
+
+      // =========================================================================
+      // ESTADO EM MEMÓRIA E STORAGE SEGURO (LOCAL + SESSION PARA PC COMPARTILHADO)
+      // =========================================================================
+      const memoryFallback = {};
+
+      function safeGetItem(storage, key) {
+        try {
+          return storage.getItem(key);
+        } catch (e) {
+          return memoryFallback[key] || null;
+        }
+      }
+
+      function safeSetItem(storage, key, val) {
+        try {
+          storage.setItem(key, val);
+        } catch (e) {
+          memoryFallback[key] = val;
+        }
+      }
+
+      function safeRemoveItem(storage, key) {
+        try {
+          storage.removeItem(key);
+        } catch (e) {
+          delete memoryFallback[key];
+        }
+      }
+
+      function simpleHash(str) {
+        let h = 2166136261;
+        for (let i = 0; i < str.length; i++) {
+          h ^= str.charCodeAt(i);
+          h = Math.imul(h, 16777619);
+        }
+        return (h >>> 0).toString(16);
+      }
+
+      function escapeHtml(str) {
+        if (str === null || str === undefined) return '';
+        return String(str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#039;');
+      }
+
+      function createDefaultHeaders() {
+        return {
+          regularHeader: {
+            institutionLine: '{colegio} • {materia}',
+            badgeText: '{tipo}',
+            bimesterText: '2º Bimestre • Valor: 10,0 pts',
+            showTeacher: true,
+            showClass: true,
+            showBimester: true,
+            showStudentLine: true,
+            showDateLine: true,
+            borderStyle: 'box',
+            instructions: 'Leia atentamente cada questão antes de responder. Utilize caneta azul ou preta para a marcação final.'
+          },
+          adaptedHeader: {
+            institutionLine: '{colegio} • {materia}',
+            badgeText: '{tipo}',
+            bimesterText: '2º Bimestre • Valor: 10,0 pts',
+            showTeacher: true,
+            showClass: true,
+            showBimester: true,
+            showStudentLine: true,
+            showDateLine: true,
+            borderStyle: 'box',
+            instructions: 'Leia cada questão com calma. Faça uma etapa de cada vez e consulte o professor sempre que precisar.'
+          }
+        };
+      }
+
+      function createDemoVault(profile) {
+        const name = profile?.name || 'Renata Moraes';
+        const title = profile?.title || 'Profa.';
+        const email = profile?.email || 'renata.moraes@escola.edu.br';
+        const subjects = profile?.subjects?.length ? profile.subjects : ['Matemática'];
+        const mainSubj = subjects[0];
+
+        const s1Students = [
+          { id: 'st-1', num: 1, name: 'Ana Beatriz Vargas', b1: 7.5, b2: 7.2, b3: null, b4: null, pei: [], notes: ['Participativa nas resoluções no quadro.', 'Ajudou os colegas na atividade em dupla.'] },
+          { id: 'st-2', num: 2, name: 'Antônio Castro', b1: 8.5, b2: 8.2, b3: null, b4: null, pei: [], notes: ['Excelente raciocínio lógico-matemático.'] },
+          { id: 'st-3', num: 3, name: 'Arthur Fernandes', b1: 5.0, b2: 5.5, b3: null, b4: null, pei: ['tdah'], notes: ['Melhora muito quando recebe comandos fracionados e senta próximo à lousa.'] },
+          { id: 'st-4', num: 4, name: 'Benício Mendes', b1: 4.5, b2: 5.0, b3: null, b4: null, pei: ['tdah', 'dislexia'], notes: ['Demonstra boa compreensão oral; precisa de leitura pausada nos enunciados extensos.'] },
+          { id: 'st-5', num: 5, name: 'Caio Silva', b1: 6.0, b2: 6.5, b3: null, b4: null, pei: [], notes: [] },
+          { id: 'st-6', num: 6, name: 'Esther Sales', b1: 5.5, b2: 6.3, b3: null, b4: null, pei: ['tea'], notes: ['Prefere roteiros previsíveis no início da aula; ótimo desempenho em exercícios estruturados.'] },
+          { id: 'st-7', num: 7, name: 'Fernanda Vieira', b1: 9.0, b2: 9.2, b3: null, b4: null, pei: [], notes: ['Monitora voluntária da turma.'] },
+          { id: 'st-8', num: 8, name: 'João Vitor Teixeira', b1: 6.5, b2: 7.0, b3: null, b4: null, pei: [], notes: [] }
+        ];
+
+        const s2Students = [
+          { id: 'st-21', num: 1, name: 'Isadora Lopes', b1: 8.0, b2: 7.8, b3: null, b4: null, pei: [], notes: [] },
+          { id: 'st-22', num: 2, name: 'Kaue Cardoso', b1: 4.0, b2: 4.8, b3: null, b4: null, pei: ['discalculia'], notes: ['Beneficia-se de tabelas de apoio e representação visual.'] },
+          { id: 'st-23', num: 3, name: 'Laura Fonseca', b1: 7.0, b2: 7.5, b3: null, b4: null, pei: [], notes: [] },
+          { id: 'st-24', num: 4, name: 'Rafael Teles', b1: 6.5, b2: 8.0, b3: null, b4: null, pei: [], notes: [] }
+        ];
+
+        const classes = [
+          {
+            id: 'cls-7a',
+            name: '7º A',
+            schoolId: 'sch-1',
+            school: 'Colégio Horizonte',
+            subject: mainSubj,
+            color: '#F5E6A8',
+            students: s1Students,
+            attendanceHistory: [
+              {
+                id: 'att-1',
+                date: '2026-05-14',
+                bimester: '2º bim.',
+                topic: 'Grandezas diretamente proporcionais',
+                records: { 'st-3': 'F', 'st-4': 'F' }
+              },
+              {
+                id: 'att-2',
+                date: '2026-05-18',
+                bimester: '2º bim.',
+                topic: 'Regra de três simples no cotidiano',
+                records: { 'st-4': 'FJ' }
+              }
+            ]
+          },
+          {
+            id: 'cls-8a',
+            name: '8º A',
+            schoolId: 'sch-1',
+            school: 'Colégio Horizonte',
+            subject: mainSubj,
+            color: '#D7EAD9',
+            students: s2Students,
+            attendanceHistory: [
+              {
+                id: 'att-3',
+                date: '2026-05-15',
+                bimester: '2º bim.',
+                topic: 'Introdução à Geometria Plana',
+                records: { 'st-22': 'F' }
+              }
+            ]
+          },
+          {
+            id: 'cls-7a-lc',
+            name: '7º A',
+            schoolId: 'sch-2',
+            school: 'E. E. Lúcia Campos',
+            subject: subjects[1] || mainSubj,
+            color: '#E3DFF5',
+            students: [
+              { id: 'st-31', num: 1, name: 'Helena Rocha', b1: 8.5, b2: 8.0, b3: null, b4: null, pei: [], notes: [] },
+              { id: 'st-32', num: 2, name: 'Lucas Martins', b1: 6.0, b2: 6.2, b3: null, b4: null, pei: ['ansiedade'], notes: [] }
+            ],
+            attendanceHistory: []
+          }
+        ];
+
+        const headers = createDefaultHeaders();
+
+        return {
+          teacher: {
+            title,
+            name,
+            email,
+            subjects,
+            registration: 'DOC-2026-084',
+            passingGrade: 6.0,
+            maxAbsencesDefault: 20
+          },
+          schools: [
+            { id: 'sch-1', name: 'Colégio Horizonte', city: 'Turno Matutino' },
+            { id: 'sch-2', name: 'E. E. Lúcia Campos', city: 'Turno Vespertino' }
+          ],
+          classes,
+          schedule: [
+            { id: 'sc-1', day: 'Segunda', time: '07:30', endTime: '09:10', classId: 'cls-7a', planTitle: 'Regra de três no dia a dia', hasPlan: true },
+            { id: 'sc-2', day: 'Segunda', time: '09:30', endTime: '11:10', classId: 'cls-8a', planTitle: 'Área de figuras planas', hasPlan: true },
+            { id: 'sc-3', day: 'Quarta', time: '07:30', endTime: '09:10', classId: 'cls-8a', planTitle: '', hasPlan: false },
+            { id: 'sc-4', day: 'Quinta', time: '13:30', endTime: '15:10', classId: 'cls-7a-lc', planTitle: 'Resolução de problemas', hasPlan: true }
+          ],
+          pendingItems: [
+            { id: 'p-1', classId: 'cls-7a', title: 'Chamada de quinta-feira', subtitle: 'Faltou confirmar 1 registro', actionLabel: 'Fazer chamada', targetTab: 'turmas', subTab: 'chamada' },
+            { id: 'p-2', classId: 'cls-8a', title: 'Avaliação de Geometria', subtitle: 'Conferir cartões-resposta', actionLabel: 'Corrigir OMR', targetTab: 'turmas', subTab: 'omr' },
+            { id: 'p-3', classId: 'cls-7a', title: 'Notas do 2º Bimestre', subtitle: 'Revisar médias antes do conselho', actionLabel: 'Abrir notas', targetTab: 'turmas', subTab: 'notas' }
+          ],
+          schoolTemplates: [
+            {
+              id: 'tpl-1',
+              schoolName: 'Colégio Horizonte',
+              name: 'Roteiro Semanal Padrão BNCC',
+              content: '1. Habilidade BNCC:\n2. Objetivo de Aprendizagem:\n3. Metodologia / Desenvolvimento (50 min):\n4. Recursos Didáticos:\n5. Avaliação Formativa:'
+            }
+          ],
+          regularHeader: headers.regularHeader,
+          adaptedHeader: headers.adaptedHeader,
+          currentExam: {
+            classId: 'cls-7a',
+            instrumentType: 'Prova',
+            title: 'Avaliação de Proporcionalidade',
+            questions: [
+              {
+                id: 'q-1',
+                statement: 'Na feira, 3 kg de tomate custam R$ 24,00. Mantendo o mesmo preço por quilo, quanto custarão 5 kg?',
+                options: ['R$ 32,00', 'R$ 36,00', 'R$ 40,00', 'R$ 45,00'],
+                correctIndex: 2,
+                explanation: '24 ÷ 3 = R$ 8,00 por kg. Para 5 kg: 5 × 8 = R$ 40,00.'
+              },
+              {
+                id: 'q-2',
+                statement: 'Em qual situação abaixo as duas grandezas são diretamente proporcionais?',
+                options: [
+                  'Velocidade de um carro e tempo para percorrer a mesma distância.',
+                  'Quantidade de pães iguais comprados e o valor total a pagar.',
+                  'Número de pedreiros e dias para construir o mesmo muro.',
+                  'Idade de uma pessoa e sua altura.'
+                ],
+                correctIndex: 1,
+                explanation: 'Ao dobrar a quantidade de pães, o valor a pagar também dobra.'
+              },
+              {
+                id: 'q-3',
+                statement: 'Numa turma de 35 alunos, 14 vão para a escola de ônibus. Qual é a razão entre os que vão de ônibus e o total de alunos?',
+                options: ['1/5', '2/5', '3/5', '2/3'],
+                correctIndex: 1,
+                explanation: '14/35 simplificando por 7 resulta em 2/5.'
+              }
+            ],
+            adaptedQuestions: null
+          },
+          customTabs: [
+            {
+              id: 'tab-livros',
+              title: 'Livros da sala',
+              description: 'Controle de empréstimo da sala de leitura',
+              items: [
+                { id: 'bk-1', student: 'Isadora Lopes', item: 'O Alienista', dueDate: '14/05', status: 'Atrasado' },
+                { id: 'bk-2', student: 'Rafael Teles', item: 'A Moreninha', dueDate: '28/05', status: 'No prazo' }
+              ]
+            }
+          ]
+        };
+      }
+
+      // =========================================================================
+      // ESTADO GLOBAL DA INTERFACE
+      // =========================================================================
+      const ui = {
+        accountKey: null,
+        isSharedComputer: false,
+        vault: null,
+        authMode: 'login', // 'login' | 'register'
+        activeTab: 'hoje', // 'hoje' | 'semana' | 'turmas' | 'escolas' | 'planos' | 'pareceres' | 'custom:<id>'
+        selectedClassId: 'cls-7a',
+        turmasSubTab: 'chamada', // 'chamada' | 'notas' | 'omr'
+        attendanceDate: new Date().toISOString().slice(0, 10),
+        attendanceBimester: '2º bim.',
+        attendanceTopic: '',
+        planSubTab: 'ia', // 'ia' | 'manual' | 'pei' | 'cabecalhos' | 'modelo_escola'
+        headerEditorTarget: 'regular', // 'regular' | 'adapted'
+        examPreviewTab: 'padrao', // 'padrao' | 'versao_b' | 'silenciosa' | 'gabarito'
+        selectedPeiIds: ['tdah'],
+        sourceMaterialName: '',
+        sourceMaterialText: '',
+        selectedParecerStudentId: 'st-4',
+        generatedParecer: '',
+        modal: null, // { type: 'teacher' | 'copyGrades' | 'createTab' | 'addSchedule', payload?: any }
+        toast: null,
+        isBusy: false
+      };
+
+      function showToast(msg, isError = false) {
+        ui.toast = { msg, isError };
+        render();
+        clearTimeout(ui._toastTimer);
+        ui._toastTimer = setTimeout(() => {
+          ui.toast = null;
+          render();
+        }, 3400);
+      }
+
+      function saveVault() {
+        if (!ui.accountKey || !ui.vault) return;
+        const storage = ui.isSharedComputer ? sessionStorage : localStorage;
+        safeSetItem(storage, VAULT_PREFIX + ui.accountKey, JSON.stringify(ui.vault));
+      }
+
+      function loadInitialSession() {
+        try {
+          const sessRaw = safeGetItem(sessionStorage, ACTIVE_SESSION_KEY) || safeGetItem(localStorage, ACTIVE_SESSION_KEY);
+          if (sessRaw) {
+            const sess = JSON.parse(sessRaw);
+            const storage = sess.shared ? sessionStorage : localStorage;
+            const vRaw = safeGetItem(storage, VAULT_PREFIX + sess.accountKey);
+            if (vRaw) {
+              ui.accountKey = sess.accountKey;
+              ui.isSharedComputer = !!sess.shared;
+              ui.vault = JSON.parse(vRaw);
+              ui.selectedClassId = ui.vault.classes[0]?.id || '';
+              ui.selectedParecerStudentId = ui.vault.classes[0]?.students[0]?.id || '';
+            }
+          }
+        } catch (e) {
+          console.warn('Iniciando nova sessão limpa.');
+        }
+      }
+
+      // =========================================================================
+      // CÁLCULOS PEDAGÓGICOS (MÉDIAS, FALTAS POR BIMESTRE, ESTATÍSTICAS)
+      // =========================================================================
+      function getStudentBimesterAbsences(cls, studentId) {
+        const counts = { '1º bim.': 0, '2º bim.': 0, '3º bim.': 0, '4º bim.': 0, total: 0 };
+        (cls.attendanceHistory || []).forEach(entry => {
+          const status = entry.records?.[studentId];
+          if (status === 'F') {
+            const bim = entry.bimester || '2º bim.';
+            if (counts[bim] !== undefined) counts[bim] += 1;
+            counts.total += 1;
+          }
+        });
+        return counts;
+      }
+
+      function calcStudentGrades(st, passingGrade = 6.0) {
+        const vals = [st.b1, st.b2, st.b3, st.b4].filter(v => v !== null && v !== undefined && v !== '' && !isNaN(Number(v))).map(Number);
+        const sum = vals.reduce((a, b) => a + b, 0);
+        const avg = vals.length ? sum / vals.length : 0;
+        const remaining = 4 - vals.length;
+        const targetTotal = passingGrade * 4;
+        const neededTotal = Math.max(0, targetTotal - sum);
+        const neededPerBim = remaining > 0 ? neededTotal / remaining : 0;
+        return {
+          avg: vals.length ? avg.toFixed(1) : '-',
+          avgNum: avg,
+          count: vals.length,
+          remaining,
+          neededPerBim: neededPerBim.toFixed(1),
+          isApproved: vals.length === 4 ? avg >= passingGrade : avg >= passingGrade
+        };
+      }
+
+      function formatNumberBR(val) {
+        if (val === null || val === undefined || val === '') return '';
+        return String(val).replace('.', ',');
+      }
+
+      // =========================================================================
+      // INTEGRAÇÃO COM IA GEMINI (COM FALLBACK INTELIGENTE LOCAL OFFLINE)
+      // =========================================================================
+      async function callGeminiText(promptText) {
+        const apiKey = '';
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
+        try {
+          const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: promptText }] }]
+            })
+          });
+          if (!res.ok) throw new Error('API indisponível');
+          const data = await res.json();
+          const txt = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+          if (!txt) throw new Error('Resposta vazia');
+          return txt;
+        } catch (err) {
+          return null;
+        }
+      }
+
+      // =========================================================================
+      // COMPONENTES DE RENDERIZAÇÃO
+      // =========================================================================
+      function renderAuthScreen() {
+        const isReg = ui.authMode === 'register';
+        return `
+          <div class="min-h-screen flex items-center justify-center p-4 bg-[#F8F7F4]">
+            <div class="w-full max-w-md bg-white rounded-3xl border border-[#E5E2DC] p-7 shadow-sm space-y-6">
+              <div class="flex items-center gap-3">
+                <div class="w-11 h-11 rounded-2xl bg-[#1F4E3D] text-[#F5E6A8] flex items-center justify-center font-extrabold text-lg">
+                  GD
+                </div>
+                <div>
+                  <h1 class="text-lg font-extrabold text-[#1C1B18]">Gestão Docente Inteligente</h1>
+                  <p class="text-xs text-stone-500">Acesso individual protegido • Ambiente do Professor</p>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 bg-[#F3F1EC] p-1 rounded-xl">
+                <button type="button" data-action="set-auth-mode" data-mode="login"
+                  class="py-2 rounded-lg text-xs font-bold transition ${!isReg ? 'bg-white text-[#1C1B18] shadow-2xs' : 'text-stone-600'}">
+                  Entrar na Conta
+                </button>
+                <button type="button" data-action="set-auth-mode" data-mode="register"
+                  class="py-2 rounded-lg text-xs font-bold transition ${isReg ? 'bg-white text-[#1C1B18] shadow-2xs' : 'text-stone-600'}">
+                  Criar Perfil Docente
+                </button>
+              </div>
+
+              <form id="auth-form" class="space-y-3.5">
+                ${isReg ? `
+                  <div class="grid grid-cols-3 gap-2">
+                    <div>
+                      <label class="block text-[11px] font-bold text-stone-600 mb-1">Tratamento</label>
+                      <select name="title" class="w-full px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs bg-white">
+                        <option value="Prof.">Prof.</option>
+                        <option value="Profa.">Profa.</option>
+                      </select>
+                    </div>
+                    <div class="col-span-2">
+                      <label class="block text-[11px] font-bold text-stone-600 mb-1">Seu Nome Completo</label>
+                      <input type="text" name="name" required placeholder="Ex: Carlos Andrade" class="w-full px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs" />
+                    </div>
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-bold text-stone-600 mb-1">Matéria(s) que leciona <span class="font-normal text-stone-400">(separe por vírgula)</span></label>
+                    <input type="text" name="subjects" required placeholder="Ex: História, Geografia" class="w-full px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs" />
+                  </div>
+                ` : ''}
+
+                <div>
+                  <label class="block text-[11px] font-bold text-stone-600 mb-1">E-mail ou Usuário Institucional</label>
+                  <input type="text" name="email" required placeholder="professor@escola.edu.br" class="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E2DC] text-xs" />
+                </div>
+
+                <div>
+                  <label class="block text-[11px] font-bold text-stone-600 mb-1">Senha Pessoal</label>
+                  <input type="password" name="password" required placeholder="••••••••" class="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E2DC] text-xs" />
+                </div>
+
+                <label class="flex items-start gap-2.5 p-3 rounded-xl bg-[#FDF8E4] border border-[#F0DC82] cursor-pointer">
+                  <input type="checkbox" name="sharedComputer" class="mt-0.5 accent-[#1F4E3D]" />
+                  <span class="text-[11px] text-amber-950 leading-snug">
+                    <strong>Computador compartilhado da escola:</strong> não salvar minha conta neste navegador após fechar a aba.
+                  </span>
+                </label>
+
+                <button type="submit" class="w-full py-3 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold hover:bg-[#173b2e] transition">
+                  ${isReg ? 'Criar Minha Área Individual' : 'Entrar no Meu Painel'}
+                </button>
+              </form>
+
+              <div class="pt-3 border-t border-[#E5E2DC] space-y-2">
+                <button type="button" data-action="demo-login"
+                  class="w-full py-2.5 px-3 rounded-xl bg-[#F3F1EC] hover:bg-[#EAE6DC] text-[#1C1B18] text-xs font-bold transition flex items-center justify-center gap-2">
+                  <span>✨ Testar agora com perfil demonstrativo (Profa. Renata)</span>
+                </button>
+                <label class="w-full py-2 px-3 rounded-xl border border-dashed border-stone-300 hover:border-[#1F4E3D] text-stone-600 text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer">
+                  <span>📂 Abrir arquivo de Backup (.json)</span>
+                  <input type="file" id="auth-import-backup" accept=".json" class="hidden" />
+                </label>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderSidebar() {
+        const t = ui.vault.teacher;
+        const navItems = [
+          { id: 'hoje', label: 'Hoje', icon: '🏠' },
+          { id: 'semana', label: 'Semana (Dom–Sáb)', icon: '📅' },
+          { id: 'turmas', label: 'Turmas, Chamada e Notas', icon: '👥' },
+          { id: 'escolas', label: 'Escolas, Turmas e Alunos', icon: '🏫' },
+          { id: 'planos', label: 'Planos, Provas e PEI', icon: '📝' },
+          { id: 'pareceres', label: 'Pareceres Individuais', icon: '📋' }
+        ];
+
+        const customTabsHtml = (ui.vault.customTabs || []).map(ct => `
+          <button type="button" data-action="nav" data-tab="custom:${escapeHtml(ct.id)}"
+            class="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition ${
+              ui.activeTab === 'custom:' + ct.id ? 'bg-[#1F4E3D] text-white' : 'text-stone-700 hover:bg-[#EAE6DC]'
+            }">
+            <span class="truncate">📌 ${escapeHtml(ct.title)}</span>
+          </button>
+        `).join('');
+
+        return `
+          <aside class="no-print w-full lg:w-64 bg-[#F3F1EC] border-b lg:border-b-0 lg:border-r border-[#E5E2DC] p-4 flex flex-col justify-between shrink-0">
+            <div class="space-y-4">
+              <!-- Cartão do Professor -->
+              <div class="bg-white rounded-2xl border border-[#E5E2DC] p-3.5 shadow-2xs space-y-2.5">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0">
+                    <p class="text-[10px] font-bold uppercase tracking-wider text-[#1F4E3D]">Área Individual</p>
+                    <h2 class="text-sm font-extrabold text-[#1C1B18] truncate">${escapeHtml(t.title)} ${escapeHtml(t.name)}</h2>
+                    <p class="text-[11px] text-stone-500 truncate">${escapeHtml((t.subjects || []).join(' • '))}</p>
+                  </div>
+                  <button type="button" data-action="open-modal" data-modal="teacher" title="Editar dados do professor"
+                    class="p-1.5 rounded-lg bg-[#F8F7F4] hover:bg-[#EAE6DC] text-stone-700 text-xs">
+                    ⚙️
+                  </button>
+                </div>
+                <div class="flex items-center gap-1.5 pt-1 border-t border-stone-100">
+                  <button type="button" data-action="export-backup"
+                    class="flex-1 py-1.5 px-2 rounded-lg bg-[#F8F7F4] hover:bg-[#EAE6DC] text-[11px] font-bold text-stone-700">
+                    💾 Backup
+                  </button>
+                  <button type="button" data-action="logout"
+                    class="flex-1 py-1.5 px-2 rounded-lg bg-red-50 hover:bg-red-100 text-[11px] font-bold text-red-700">
+                    🔒 Sair
+                  </button>
+                </div>
+              </div>
+
+              <!-- Navegação Principal -->
+              <nav class="space-y-1">
+                ${navItems.map(item => `
+                  <button type="button" data-action="nav" data-tab="${item.id}"
+                    class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold transition ${
+                      ui.activeTab === item.id ? 'bg-[#1F4E3D] text-white shadow-2xs' : 'text-stone-700 hover:bg-[#EAE6DC]'
+                    }">
+                    <span>${item.icon}</span>
+                    <span class="truncate">${item.label}</span>
+                  </button>
+                `).join('')}
+              </nav>
+
+              <!-- Abas Criadas -->
+              <div class="pt-2 border-t border-[#E5E2DC] space-y-1">
+                <p class="px-2 text-[10px] font-bold uppercase tracking-wider text-stone-400">Abas Personalizadas</p>
+                ${customTabsHtml}
+                <button type="button" data-action="open-modal" data-modal="createTab"
+                  class="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-[#1F4E3D] hover:bg-[#EAE6DC] transition">
+                  <span>➕ Criar uma aba</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="hidden lg:block pt-4 text-[11px] text-stone-400 px-2">
+              ${ui.isSharedComputer ? '⚠️ Modo computador compartilhado ativo' : '✅ Dados salvos localmente neste navegador'}
+            </div>
+          </aside>
+        `;
+      }
+
+      // =========================================================================
+      // ABA 1: HOJE (DASHBOARD)
+      // =========================================================================
+      function renderHojeView() {
+        const { teacher, classes, schedule, pendingItems } = ui.vault;
+        const firstCls = classes[0];
+        const nextSched = schedule[0];
+        const nextCls = classes.find(c => c.id === nextSched?.classId) || firstCls;
+
+        // Alunos próximos ao limite de faltas (>= 50% do limite)
+        const atRiskStudents = [];
+        classes.forEach(cls => {
+          cls.students.forEach(st => {
+            const abs = getStudentBimesterAbsences(cls, st.id);
+            if (abs.total >= Math.max(2, Math.floor((teacher.maxAbsencesDefault || 20) * 0.1))) {
+              atRiskStudents.push({ st, cls, abs });
+            }
+          });
+        });
+
+        return `
+          <div class="space-y-6">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h1 class="text-2xl font-extrabold text-[#1C1B18]">Bom dia, ${escapeHtml(teacher.title)} ${escapeHtml(teacher.name.split(' ')[0])}</h1>
+                <p class="text-xs text-stone-500 mt-0.5">${classes.length} turma(s) ativa(s) • ${ui.vault.schools.length} escola(s) vinculada(s)</p>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <button type="button" data-action="nav" data-tab="planos" class="px-3.5 py-2 rounded-xl bg-white border border-[#E5E2DC] hover:border-[#1F4E3D] text-xs font-bold">
+                  📝 Criar Avaliação / Plano
+                </button>
+                <button type="button" data-action="nav" data-tab="turmas" class="px-3.5 py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold hover:bg-[#173b2e]">
+                  ✅ Fazer Chamada
+                </button>
+              </div>
+            </div>
+
+            <!-- Cartão Destaque Verde Musgo -->
+            ${nextCls ? `
+              <div class="bg-[#1F4E3D] text-white rounded-3xl p-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div class="space-y-1.5">
+                  <span class="inline-block px-2.5 py-0.5 rounded-full bg-white/15 text-[#F5E6A8] text-[11px] font-bold">
+                    Próxima aula • ${escapeHtml(nextSched?.day || 'Hoje')} ${escapeHtml(nextSched?.time || '07:30')}
+                  </span>
+                  <h2 class="text-xl font-extrabold">${escapeHtml(nextCls.name)} — ${escapeHtml(nextCls.school)}</h2>
+                  <p class="text-xs text-emerald-100">
+                    Matéria: <strong>${escapeHtml(nextCls.subject)}</strong> • Conteúdo: ${escapeHtml(nextSched?.planTitle || 'Planejamento da semana')}
+                  </p>
+                </div>
+                <div class="flex flex-wrap gap-2 shrink-0">
+                  <button type="button" data-action="select-class-and-go" data-class-id="${escapeHtml(nextCls.id)}" data-subtab="chamada"
+                    class="px-4 py-2.5 rounded-xl bg-[#F5E6A8] text-[#1C1B18] text-xs font-extrabold hover:brightness-95">
+                    Fazer a chamada
+                  </button>
+                  <button type="button" data-action="nav" data-tab="planos"
+                    class="px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold">
+                    Abrir planos e provas
+                  </button>
+                </div>
+              </div>
+            ` : ''}
+
+            <!-- Alerta Amarelo Mostarda -->
+            ${atRiskStudents.length > 0 ? `
+              <div class="bg-[#F5E6A8] rounded-2xl p-4 border border-[#E5D38A] flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p class="text-xs font-extrabold text-amber-950">⚠️ Atenção à frequência (${atRiskStudents.length} estudante(s) com faltas registradas)</p>
+                  <p class="text-xs text-amber-900 mt-0.5">
+                    ${atRiskStudents.map(x => `${escapeHtml(x.st.name)} (${escapeHtml(x.cls.name)} — ${escapeHtml(x.cls.school)}: ${x.abs.total} falta(s))`).join(' • ')}
+                  </p>
+                </div>
+                <button type="button" data-action="nav" data-tab="pareceres" class="px-3 py-1.5 rounded-xl bg-[#1C1B18] text-white text-xs font-bold">
+                  Ver nos Pareceres
+                </button>
+              </div>
+            ` : ''}
+
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+              <!-- Roteiro da Semana / Dia -->
+              <div class="bg-white rounded-2xl border border-[#E5E2DC] p-5 space-y-3">
+                <div class="flex items-center justify-between">
+                  <h3 class="text-sm font-extrabold">Horários Cadastrados</h3>
+                  <button type="button" data-action="nav" data-tab="semana" class="text-xs font-bold text-[#1F4E3D] hover:underline">Ver semana completa →</button>
+                </div>
+                <div class="space-y-2">
+                  ${schedule.map(sc => {
+                    const c = classes.find(item => item.id === sc.classId);
+                    return `
+                      <div class="p-3 rounded-xl bg-[#F8F7F4] border border-[#E5E2DC] flex items-center justify-between gap-3">
+                        <div class="min-w-0">
+                          <div class="flex items-center gap-2">
+                            <span class="px-2 py-0.5 rounded-md text-[11px] font-extrabold" style="background:${c?.color || '#F5E6A8'}">
+                              ${escapeHtml(c?.name || 'Turma')}
+                            </span>
+                            <span class="text-xs font-bold text-stone-700">${escapeHtml(sc.day)} • ${escapeHtml(sc.time)}</span>
+                          </div>
+                          <p class="text-xs text-stone-600 mt-1 truncate">${escapeHtml(c?.school || '')} • ${escapeHtml(c?.subject || '')}</p>
+                        </div>
+                        <span class="text-[11px] font-semibold px-2 py-1 rounded-lg ${sc.hasPlan ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-800 border border-dashed border-amber-300'}">
+                          ${sc.hasPlan ? escapeHtml(sc.planTitle || 'Com plano') : 'Sem plano'}
+                        </span>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+
+              <!-- Está Parado / Pendências -->
+              <div class="bg-white rounded-2xl border border-[#E5E2DC] p-5 space-y-3">
+                <h3 class="text-sm font-extrabold">Está parado / Pendências</h3>
+                <div class="space-y-2">
+                  ${pendingItems.map(p => {
+                    const c = classes.find(item => item.id === p.classId);
+                    return `
+                      <div class="p-3 rounded-xl bg-[#F8F7F4] border border-[#E5E2DC] flex items-center justify-between gap-3">
+                        <div class="min-w-0">
+                          <p class="text-xs font-extrabold text-stone-800">${escapeHtml(p.title)} <span class="font-semibold text-stone-500">(${escapeHtml(c?.name || '')} — ${escapeHtml(c?.school || '')})</span></p>
+                          <p class="text-[11px] text-stone-500">${escapeHtml(p.subtitle)}</p>
+                        </div>
+                        <button type="button" data-action="select-class-and-go" data-class-id="${escapeHtml(p.classId)}" data-subtab="${escapeHtml(p.subTab || 'chamada')}"
+                          class="px-3 py-1.5 rounded-xl bg-white border border-[#E5E2DC] hover:border-[#1F4E3D] text-xs font-bold shrink-0">
+                          ${escapeHtml(p.actionLabel)}
+                        </button>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      // =========================================================================
+      // ABA 2: SEMANA COMPLETA (DOMINGO A SÁBADO)
+      // =========================================================================
+      function renderSemanaView() {
+        const { classes, schedule } = ui.vault;
+        return `
+          <div class="space-y-5">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h1 class="text-2xl font-extrabold">Grade Semanal (Domingo a Sábado)</h1>
+                <p class="text-xs text-stone-500">Visualize todas as suas escolas e aulas. Cartões pontilhados indicam aulas ainda sem plano.</p>
+              </div>
+              <button type="button" data-action="open-modal" data-modal="addSchedule"
+                class="px-4 py-2.5 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold hover:bg-[#173b2e]">
+                ➕ Adicionar Horário na Semana
+              </button>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-3">
+              ${DAYS_OF_WEEK.map(day => {
+                const dayItems = schedule.filter(s => s.day === day).sort((a, b) => a.time.localeCompare(b.time));
+                return `
+                  <div class="bg-white rounded-2xl border border-[#E5E2DC] p-3 flex flex-col gap-2.5 min-h-[260px]">
+                    <div class="flex items-center justify-between pb-2 border-b border-stone-100">
+                      <span class="text-xs font-extrabold text-[#1C1B18]">${day}</span>
+                      <span class="text-[10px] font-bold text-stone-400">${dayItems.length} aula(s)</span>
+                    </div>
+                    <div class="space-y-2 flex-1">
+                      ${dayItems.length === 0 ? `<p class="text-[11px] text-stone-400 text-center py-8">Livre</p>` : dayItems.map(sc => {
+                        const c = classes.find(item => item.id === sc.classId);
+                        return `
+                          <div class="p-2.5 rounded-xl border ${sc.hasPlan ? 'border-stone-200' : 'border-dashed border-stone-500'}" style="background:${c?.color || '#F5E6A8'}55">
+                            <div class="flex items-center justify-between gap-1">
+                              <span class="text-[11px] font-extrabold text-stone-900">${escapeHtml(c?.name || 'Turma')}</span>
+                              <button type="button" data-action="delete-schedule" data-id="${escapeHtml(sc.id)}" title="Remover horário" class="text-[10px] text-stone-500 hover:text-red-600">✕</button>
+                            </div>
+                            <p class="text-[10px] font-bold text-stone-700 truncate">${escapeHtml(c?.school || '')}</p>
+                            <p class="text-[10px] text-stone-600 mt-0.5">${escapeHtml(sc.time)} • ${escapeHtml(c?.subject || '')}</p>
+                            <p class="text-[10px] mt-1.5 font-semibold ${sc.hasPlan ? 'text-[#1F4E3D]' : 'text-amber-900'}">
+                              ${sc.hasPlan ? '✓ ' + escapeHtml(sc.planTitle) : '⚠️ Sem plano'}
+                            </p>
+                          </div>
+                        `;
+                      }).join('')}
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+      }
+
+      // =========================================================================
+      // ABA 3: TURMAS (CHAMADA POR DATA, NOTAS 4 BIMESTRES E OMR)
+      // =========================================================================
+      function renderTurmasView() {
+        const { classes, teacher } = ui.vault;
+        const cls = classes.find(c => c.id === ui.selectedClassId) || classes[0];
+        if (!cls) {
+          return `<div class="p-8 bg-white rounded-2xl border border-[#E5E2DC] text-center space-y-3">
+            <p class="text-sm font-bold">Nenhuma turma cadastrada ainda.</p>
+            <button type="button" data-action="nav" data-tab="escolas" class="px-4 py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold">Cadastrar Escola e Turma</button>
+          </div>`;
+        }
+
+        const existingRecord = (cls.attendanceHistory || []).find(h => h.date === ui.attendanceDate);
+        const currentRecMap = existingRecord ? existingRecord.records : {};
+
+        return `
+          <div class="space-y-5">
+            <!-- Seletor de Turma + Colégio -->
+            <div class="bg-white rounded-2xl border border-[#E5E2DC] p-4 flex flex-wrap items-center justify-between gap-3">
+              <div class="flex flex-wrap items-center gap-3">
+                <div>
+                  <label class="block text-[10px] font-bold uppercase text-stone-400">Turma e Colégio Selecionados</label>
+                  <select id="turma-selector" class="mt-0.5 px-3.5 py-2 rounded-xl border border-[#E5E2DC] bg-[#F8F7F4] text-sm font-extrabold text-[#1C1B18]">
+                    ${classes.map(c => `
+                      <option value="${escapeHtml(c.id)}" ${c.id === cls.id ? 'selected' : ''}>
+                        ${escapeHtml(c.name)} — ${escapeHtml(c.school)} (${escapeHtml(c.subject)})
+                      </option>
+                    `).join('')}
+                  </select>
+                </div>
+                <div class="px-3 py-1.5 rounded-xl bg-[#F3F1EC] text-xs font-semibold text-stone-700">
+                  👥 ${cls.students.length} estudantes • Matéria: <strong>${escapeHtml(cls.subject)}</strong>
+                </div>
+              </div>
+
+              <div class="flex bg-[#F3F1EC] p-1 rounded-xl gap-1">
+                <button type="button" data-action="set-turmas-subtab" data-subtab="chamada"
+                  class="px-3 py-1.5 rounded-lg text-xs font-bold ${ui.turmasSubTab === 'chamada' ? 'bg-[#1F4E3D] text-white' : 'text-stone-700'}">
+                  Chamada por Data
+                </button>
+                <button type="button" data-action="set-turmas-subtab" data-subtab="notas"
+                  class="px-3 py-1.5 rounded-lg text-xs font-bold ${ui.turmasSubTab === 'notas' ? 'bg-[#1F4E3D] text-white' : 'text-stone-700'}">
+                  Notas (4 Bimestres)
+                </button>
+                <button type="button" data-action="set-turmas-subtab" data-subtab="omr"
+                  class="px-3 py-1.5 rounded-lg text-xs font-bold ${ui.turmasSubTab === 'omr' ? 'bg-[#1F4E3D] text-white' : 'text-stone-700'}">
+                  Correção Cartão (OMR)
+                </button>
+              </div>
+            </div>
+
+            ${ui.turmasSubTab === 'chamada' ? `
+              <div class="bg-white rounded-2xl border border-[#E5E2DC] p-5 space-y-4">
+                <div class="grid grid-cols-1 md:grid-cols-4 gap-3 bg-[#F8F7F4] p-3.5 rounded-xl border border-[#E5E2DC]">
+                  <div>
+                    <label class="block text-[11px] font-bold text-stone-600 mb-1">Data da Aula</label>
+                    <input type="date" id="att-date-input" value="${escapeHtml(ui.attendanceDate)}" class="w-full px-3 py-1.5 rounded-xl border border-[#E5E2DC] bg-white text-xs font-bold" />
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-bold text-stone-600 mb-1">Bimestre Vinculado</label>
+                    <select id="att-bim-input" class="w-full px-3 py-1.5 rounded-xl border border-[#E5E2DC] bg-white text-xs font-bold">
+                      ${['1º bim.', '2º bim.', '3º bim.', '4º bim.'].map(b => `
+                        <option value="${b}" ${(existingRecord?.bimester || ui.attendanceBimester) === b ? 'selected' : ''}>${b}</option>
+                      `).join('')}
+                    </select>
+                  </div>
+                  <div class="md:col-span-2">
+                    <label class="block text-[11px] font-bold text-stone-600 mb-1">Conteúdo Ministrado no Dia</label>
+                    <input type="text" id="att-topic-input" value="${escapeHtml(existingRecord?.topic ?? ui.attendanceTopic)}"
+                      placeholder="Ex: Resolução de problemas com regra de três" class="w-full px-3 py-1.5 rounded-xl border border-[#E5E2DC] bg-white text-xs" />
+                  </div>
+                </div>
+
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <p class="text-xs text-stone-600">
+                    Todos iniciam como <strong>Presente (P)</strong>. Clique no botão ao lado do aluno para alternar entre <strong>P</strong>, <strong>Falta (F)</strong> e <strong>Falta Justificada (FJ)</strong>.
+                  </p>
+                  <button type="button" data-action="save-attendance"
+                    class="px-4 py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold hover:bg-[#173b2e]">
+                    💾 Salvar Chamada de ${escapeHtml(ui.attendanceDate.split('-').reverse().join('/'))}
+                  </button>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  ${cls.students.map(st => {
+                    const stStatus = currentRecMap[st.id] || 'P';
+                    const absStats = getStudentBimesterAbsences(cls, st.id);
+                    const badgeClass =
+                      stStatus === 'F' ? 'bg-red-600 text-white' :
+                      stStatus === 'FJ' ? 'bg-amber-500 text-white' :
+                      'bg-emerald-100 text-emerald-900';
+                    const statusLabel =
+                      stStatus === 'F' ? 'Faltou (F)' :
+                      stStatus === 'FJ' ? 'Justificada (FJ)' :
+                      'Presente (P)';
+
+                    return `
+                      <div class="p-3 rounded-xl border ${stStatus === 'F' ? 'border-red-300 bg-red-50/40' : 'border-[#E5E2DC] bg-[#F8F7F4]'} flex items-center justify-between gap-2">
+                        <div class="min-w-0">
+                          <p class="text-xs font-extrabold text-stone-900 truncate">${st.num}. ${escapeHtml(st.name)}</p>
+                          <p class="text-[11px] text-stone-500">Faltas acumuladas: <strong>${absStats.total}</strong> (1ºB: ${absStats['1º bim.']} | 2ºB: ${absStats['2º bim.']} | 3ºB: ${absStats['3º bim.']} | 4ºB: ${absStats['4º bim.']})</p>
+                        </div>
+                        <button type="button" data-action="toggle-attendance-status" data-student-id="${escapeHtml(st.id)}"
+                          class="px-3 py-1.5 rounded-xl text-xs font-extrabold transition shrink-0 ${badgeClass}">
+                          ${statusLabel}
+                        </button>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+
+                <!-- Histórico de datas registradas -->
+                <div class="pt-3 border-t border-[#E5E2DC] space-y-2">
+                  <p class="text-xs font-bold text-stone-700">Datas já registradas nesta turma (clique para revisar/editar):</p>
+                  <div class="flex flex-wrap gap-2">
+                    ${(cls.attendanceHistory || []).length === 0 ? `<span class="text-xs text-stone-400">Nenhuma data salva ainda.</span>` : (cls.attendanceHistory || []).map(h => `
+                      <button type="button" data-action="select-att-date" data-date="${escapeHtml(h.date)}"
+                        class="px-3 py-1.5 rounded-xl border text-xs font-semibold ${h.date === ui.attendanceDate ? 'bg-[#1F4E3D] text-white border-[#1F4E3D]' : 'bg-[#F8F7F4] border-[#E5E2DC] text-stone-700'}">
+                        📅 ${escapeHtml(h.date.split('-').reverse().join('/'))} (${escapeHtml(h.bimester)})
+                      </button>
+                    `).join('')}
+                  </div>
+                </div>
+              </div>
+            ` : ''}
+
+            ${ui.turmasSubTab === 'notas' ? `
+              <div class="bg-white rounded-2xl border border-[#E5E2DC] p-5 space-y-4">
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 class="text-sm font-extrabold">Planilha de Notas — 4 Bimestres</h3>
+                    <p class="text-xs text-stone-500">Média de aprovação configurada: <strong>${teacher.passingGrade.toFixed(1).replace('.', ',')}</strong>. Digite as notas e veja a média anual e meta automaticamente.</p>
+                  </div>
+                  <button type="button" data-action="open-modal" data-modal="copyGrades"
+                    class="px-3.5 py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold">
+                    📋 Copiar Notas p/ Diário
+                  </button>
+                </div>
+
+                <div class="overflow-x-auto">
+                  <table class="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr class="border-b border-[#E5E2DC] text-stone-500 uppercase text-[10px]">
+                        <th class="py-2.5 px-2">Nº</th>
+                        <th class="py-2.5 px-2">Estudante</th>
+                        <th class="py-2.5 px-2 text-center">1º Bim.</th>
+                        <th class="py-2.5 px-2 text-center">2º Bim.</th>
+                        <th class="py-2.5 px-2 text-center">3º Bim.</th>
+                        <th class="py-2.5 px-2 text-center">4º Bim.</th>
+                        <th class="py-2.5 px-2 text-center">Média Atual</th>
+                        <th class="py-2.5 px-2">Situação / Meta</th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-stone-100">
+                      ${cls.students.map(st => {
+                        const g = calcStudentGrades(st, teacher.passingGrade);
+                        const avgColor = g.avg === '-' ? 'text-stone-400' : g.avgNum >= teacher.passingGrade ? 'text-blue-700 font-extrabold' : 'text-red-600 font-extrabold';
+                        return `
+                          <tr class="hover:bg-[#F8F7F4]">
+                            <td class="py-2 px-2 font-bold text-stone-400">${st.num}</td>
+                            <td class="py-2 px-2 font-bold text-stone-900">${escapeHtml(st.name)}</td>
+                            ${['b1', 'b2', 'b3', 'b4'].map(field => `
+                              <td class="py-2 px-2 text-center">
+                                <input type="number" step="0.1" min="0" max="10"
+                                  data-action="update-grade" data-student-id="${escapeHtml(st.id)}" data-field="${field}"
+                                  value="${st[field] !== null && st[field] !== undefined ? st[field] : ''}"
+                                  placeholder="-"
+                                  class="w-16 px-2 py-1 text-center rounded-lg border border-[#E5E2DC] bg-white font-bold focus:border-[#1F4E3D] outline-none" />
+                              </td>
+                            `).join('')}
+                            <td class="py-2 px-2 text-center text-sm ${avgColor}">${g.avg.replace('.', ',')}</td>
+                            <td class="py-2 px-2 text-[11px] text-stone-600">
+                              ${g.remaining === 0
+                                ? (g.avgNum >= teacher.passingGrade ? '<span class="text-emerald-700 font-bold">✓ Aprovado</span>' : '<span class="text-red-600 font-bold">Recuperação Final</span>')
+                                : `Precisa de <strong>${g.neededPerBim.replace('.', ',')}</strong> por bimestre`}
+                            </td>
+                          </tr>
+                        `;
+                      }).join('')}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ` : ''}
+
+            ${ui.turmasSubTab === 'omr' ? `
+              <div class="bg-white rounded-2xl border border-[#E5E2DC] p-5 space-y-4">
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 class="text-sm font-extrabold">Leitura Rápida de Cartão-Resposta (OMR)</h3>
+                    <p class="text-xs text-stone-500">Selecione um estudante e marque as alternativas lidas para calcular a nota e lançar direto no 2º Bimestre.</p>
+                  </div>
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div class="p-4 rounded-xl bg-[#F8F7F4] border border-[#E5E2DC] space-y-3">
+                    <label class="block text-xs font-bold">Estudante do Cartão</label>
+                    <select id="omr-student-select" class="w-full px-3 py-2 rounded-xl border border-[#E5E2DC] bg-white text-xs font-bold">
+                      ${cls.students.map(st => `<option value="${escapeHtml(st.id)}">${st.num}. ${escapeHtml(st.name)}</option>`).join('')}
+                    </select>
+                    <div class="space-y-2 pt-2">
+                      ${(ui.vault.currentExam.questions || []).map((q, idx) => `
+                        <div class="flex items-center justify-between bg-white p-2 rounded-lg border border-stone-200">
+                          <span class="text-xs font-bold">Questão ${idx + 1} <span class="text-[10px] text-emerald-700">(Gabarito: ${['A','B','C','D'][q.correctIndex]})</span></span>
+                          <div class="flex gap-1">
+                            ${['A', 'B', 'C', 'D'].map((opt, oIdx) => `
+                              <label class="cursor-pointer">
+                                <input type="radio" name="omr-q-${idx}" value="${oIdx}" ${oIdx === q.correctIndex ? 'checked' : ''} class="sr-only peer" />
+                                <span class="w-7 h-7 rounded-full border border-stone-300 flex items-center justify-center text-xs font-bold peer-checked:bg-[#1F4E3D] peer-checked:text-white">
+                                  ${opt}
+                                </span>
+                              </label>
+                            `).join('')}
+                          </div>
+                        </div>
+                      `).join('')}
+                    </div>
+                    <button type="button" data-action="apply-omr-grade"
+                      class="w-full py-2.5 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold hover:bg-[#173b2e]">
+                      ✅ Confirmar e Lançar Nota na Planilha
+                    </button>
+                  </div>
+                  <div class="p-4 rounded-xl bg-[#FDF8E4] border border-[#F0DC82] space-y-2">
+                    <h4 class="text-xs font-extrabold text-amber-950">Como funciona na sala de aula</h4>
+                    <p class="text-xs text-amber-900 leading-relaxed">
+                      1. Imprima a prova na aba <strong>Planos, Provas e PEI</strong>.<br/>
+                      2. Confira as marcações dos estudantes ou envie a foto do gabarito.<br/>
+                      3. Ao confirmar, a nota proporcional (0 a 10) é calculada e lançada automaticamente na planilha da turma selecionada.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }
+
+      // =========================================================================
+      // ABA 4: ESCOLAS, TURMAS E ALUNOS (CRUD COMPLETO + MÚLTIPLAS PEIs)
+      // =========================================================================
+      function renderEscolasTurmasView() {
+        const { schools, classes, teacher } = ui.vault;
+
+        return `
+          <div class="space-y-6">
+            <div>
+              <h1 class="text-2xl font-extrabold">Escolas, Turmas e Estudantes</h1>
+              <p class="text-xs text-stone-500">Inclua, edite ou exclua colégios, turmas (vinculando a matéria correspondente) e perfis individuais de inclusão (PEI).</p>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+              <!-- Coluna 1: Colégios -->
+              <div class="bg-white rounded-2xl border border-[#E5E2DC] p-4 space-y-3">
+                <h3 class="text-sm font-extrabold">1. Colégios / Escolas</h3>
+                <form id="add-school-form" class="flex gap-2">
+                  <input type="text" name="schoolName" required placeholder="Nome do colégio..." class="flex-1 px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs" />
+                  <button type="submit" class="px-3 py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold">+ Incluir</button>
+                </form>
+                <div class="space-y-2">
+                  ${schools.map(sc => `
+                    <div class="p-3 rounded-xl bg-[#F8F7F4] border border-[#E5E2DC] flex items-center justify-between gap-2">
+                      <span class="text-xs font-bold truncate">🏫 ${escapeHtml(sc.name)}</span>
+                      <div class="flex gap-1">
+                        <button type="button" data-action="edit-school" data-id="${escapeHtml(sc.id)}" class="px-2 py-1 rounded bg-white border border-stone-200 text-[11px]">✏️</button>
+                        <button type="button" data-action="delete-school" data-id="${escapeHtml(sc.id)}" class="px-2 py-1 rounded bg-red-50 text-red-700 text-[11px]">🗑️</button>
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+
+              <!-- Coluna 2: Turmas -->
+              <div class="bg-white rounded-2xl border border-[#E5E2DC] p-4 space-y-3">
+                <h3 class="text-sm font-extrabold">2. Turmas por Colégio</h3>
+                <form id="add-class-form" class="space-y-2 bg-[#F8F7F4] p-3 rounded-xl border border-[#E5E2DC]">
+                  <input type="text" name="className" required placeholder="Nome da turma (Ex: 9º B)" class="w-full px-3 py-1.5 rounded-xl border border-[#E5E2DC] bg-white text-xs" />
+                  <select name="schoolId" required class="w-full px-3 py-1.5 rounded-xl border border-[#E5E2DC] bg-white text-xs">
+                    ${schools.map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}</option>`).join('')}
+                  </select>
+                  <select name="subject" required class="w-full px-3 py-1.5 rounded-xl border border-[#E5E2DC] bg-white text-xs">
+                    ${(teacher.subjects || ['Matemática']).map(sub => `<option value="${escapeHtml(sub)}">Matéria: ${escapeHtml(sub)}</option>`).join('')}
+                  </select>
+                  <button type="submit" class="w-full py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold">+ Adicionar Turma</button>
+                </form>
+
+                <div class="space-y-2">
+                  ${classes.map(c => `
+                    <div class="p-3 rounded-xl border border-[#E5E2DC] flex items-center justify-between gap-2" style="background:${c.color}44">
+                      <div class="min-w-0">
+                        <p class="text-xs font-extrabold truncate">${escapeHtml(c.name)} — ${escapeHtml(c.school)}</p>
+                        <p class="text-[11px] text-stone-600">Matéria: <strong>${escapeHtml(c.subject)}</strong> • ${c.students.length} aluno(s)</p>
+                      </div>
+                      <div class="flex gap-1 shrink-0">
+                        <button type="button" data-action="edit-class" data-id="${escapeHtml(c.id)}" class="px-2 py-1 rounded bg-white border border-stone-200 text-[11px]">✏️</button>
+                        <button type="button" data-action="delete-class" data-id="${escapeHtml(c.id)}" class="px-2 py-1 rounded bg-red-50 text-red-700 text-[11px]">🗑️</button>
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+
+              <!-- Coluna 3: Estudantes e Condições PEI -->
+              <div class="bg-white rounded-2xl border border-[#E5E2DC] p-4 space-y-3">
+                <h3 class="text-sm font-extrabold">3. Estudantes e Inclusão (PEI)</h3>
+                <form id="add-student-form" class="space-y-2 bg-[#F8F7F4] p-3 rounded-xl border border-[#E5E2DC]">
+                  <select name="classId" required class="w-full px-3 py-1.5 rounded-xl border border-[#E5E2DC] bg-white text-xs font-bold">
+                    ${classes.map(c => `<option value="${escapeHtml(c.id)}" ${c.id === ui.selectedClassId ? 'selected' : ''}>${escapeHtml(c.name)} — ${escapeHtml(c.school)}</option>`).join('')}
+                  </select>
+                  <input type="text" name="studentName" required placeholder="Nome completo do estudante" class="w-full px-3 py-1.5 rounded-xl border border-[#E5E2DC] bg-white text-xs" />
+                  <div>
+                    <p class="text-[10px] font-bold text-stone-500 mb-1">Condições PEI (marque uma ou mais se aplicável):</p>
+                    <div class="flex flex-wrap gap-1.5">
+                      ${PEI_CONDITIONS.map(p => `
+                        <label class="flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-stone-200 text-[11px] cursor-pointer">
+                          <input type="checkbox" name="pei" value="${p.id}" class="accent-[#1F4E3D]" />
+                          <span>${p.label}</span>
+                        </label>
+                      `).join('')}
+                    </div>
+                  </div>
+                  <button type="submit" class="w-full py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold">+ Incluir Estudante</button>
+                </form>
+
+                <div class="space-y-2 max-h-[380px] overflow-y-auto pr-1">
+                  ${(classes.find(c => c.id === ui.selectedClassId) || classes[0])?.students.map(st => {
+                    const activeCls = classes.find(c => c.id === ui.selectedClassId) || classes[0];
+                    return `
+                      <div class="p-2.5 rounded-xl bg-[#F8F7F4] border border-[#E5E2DC] flex items-center justify-between gap-2">
+                        <div class="min-w-0">
+                          <p class="text-xs font-bold truncate">${st.num}. ${escapeHtml(st.name)}</p>
+                          <div class="flex flex-wrap gap-1 mt-1">
+                            ${(st.pei || []).length === 0
+                              ? '<span class="text-[10px] text-stone-400">Sem especificidade PEI</span>'
+                              : (st.pei || []).map(pid => `<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 text-[10px] font-bold">${pid.toUpperCase()}</span>`).join('')}
+                          </div>
+                        </div>
+                        <div class="flex gap-1 shrink-0">
+                          <button type="button" data-action="edit-student" data-class-id="${escapeHtml(activeCls.id)}" data-student-id="${escapeHtml(st.id)}" class="px-2 py-1 rounded bg-white border border-stone-200 text-[11px]">✏️</button>
+                          <button type="button" data-action="delete-student" data-class-id="${escapeHtml(activeCls.id)}" data-student-id="${escapeHtml(st.id)}" class="px-2 py-1 rounded bg-red-50 text-red-700 text-[11px]">🗑️</button>
+                        </div>
+                      </div>
+                    `;
+                  }).join('') || ''}
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      // =========================================================================
+      // ABA 5: PLANOS, PROVAS, MODELO DA ESCOLA, PEI E CABEÇALHOS EDITÁVEIS
+      // =========================================================================
+      function renderPlanosProvasView() {
+        const { teacher, classes, currentExam, regularHeader, adaptedHeader, schoolTemplates } = ui.vault;
+        const targetCls = classes.find(c => c.id === currentExam.classId) || classes[0];
+        const activeSubject = targetCls?.subject || teacher.subjects?.[0] || 'Matemática';
+
+        const activeEditorHdr = ui.headerEditorTarget === 'adapted' ? adaptedHeader : regularHeader;
+        const isSilenciosa = ui.examPreviewTab === 'silenciosa';
+        const printHdr = isSilenciosa ? adaptedHeader : regularHeader;
+
+        function resolveTokens(txt) {
+          return (txt || '')
+            .replaceAll('{colegio}', targetCls?.school || 'Colégio')
+            .replaceAll('{materia}', activeSubject)
+            .replaceAll('{tipo}', (currentExam.instrumentType || 'PROVA').toUpperCase())
+            .replaceAll('{turma}', targetCls?.name || 'Turma');
+        }
+
+        const displayedQuestions =
+          ui.examPreviewTab === 'silenciosa' && currentExam.adaptedQuestions
+            ? currentExam.adaptedQuestions
+            : ui.examPreviewTab === 'versao_b'
+            ? [...currentExam.questions].reverse()
+            : currentExam.questions;
+
+        const borderClass =
+          printHdr.borderStyle === 'line' ? 'pb-4 border-b-2 border-stone-900' :
+          printHdr.borderStyle === 'minimal' ? 'p-3 rounded-lg bg-stone-50' :
+          'p-4 rounded-xl bg-[#FAF9F6] border border-stone-300';
+
+        return `
+          <div class="space-y-5">
+            <div class="no-print flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h1 class="text-2xl font-extrabold">Planos, Provas, Atividades e PEI</h1>
+                <p class="text-xs text-stone-500">Crie avaliações manuais ou por IA/arquivo, personalize cabeçalhos distintos e gere versões silenciosas.</p>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              <!-- Painel Esquerdo de Configuração -->
+              <div class="no-print lg:col-span-5 bg-white rounded-2xl border border-[#E5E2DC] p-4 space-y-4">
+                <div class="grid grid-cols-2 gap-2">
+                  <div>
+                    <label class="block text-[10px] font-bold uppercase text-stone-500 mb-1">Turma / Colégio</label>
+                    <select id="exam-class-select" class="w-full px-2.5 py-2 rounded-xl border border-[#E5E2DC] text-xs font-bold bg-white">
+                      ${classes.map(c => `<option value="${escapeHtml(c.id)}" ${c.id === targetCls?.id ? 'selected' : ''}>${escapeHtml(c.name)} — ${escapeHtml(c.school)}</option>`).join('')}
+                    </select>
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-bold uppercase text-stone-500 mb-1">Instrumento</label>
+                    <select id="exam-type-select" class="w-full px-2.5 py-2 rounded-xl border border-[#E5E2DC] text-xs font-bold bg-white">
+                      ${['Prova', 'Atividade', 'Questionário', 'Teste'].map(tp => `<option value="${tp}" ${currentExam.instrumentType === tp ? 'selected' : ''}>${tp}</option>`).join('')}
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label class="block text-[10px] font-bold uppercase text-stone-500 mb-1">Título / Assunto</label>
+                  <input type="text" id="exam-title-input" value="${escapeHtml(currentExam.title)}" class="w-full px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs font-bold" />
+                </div>
+
+                <!-- Sub-abas de Criação -->
+                <div class="grid grid-cols-5 bg-[#F3F1EC] p-1 rounded-xl gap-1 text-[11px] font-bold">
+                  ${[
+                    { id: 'ia', label: 'IA/Arq.' },
+                    { id: 'manual', label: 'Manual' },
+                    { id: 'pei', label: 'PEI' },
+                    { id: 'cabecalhos', label: 'Cabeçalho' },
+                    { id: 'modelo_escola', label: 'Modelo' }
+                  ].map(st => `
+                    <button type="button" data-action="set-plan-subtab" data-subtab="${st.id}"
+                      class="py-1.5 px-1 rounded-lg transition ${ui.planSubTab === st.id ? 'bg-white text-[#1C1B18] shadow-2xs' : 'text-stone-600'}">
+                      ${st.label}
+                    </button>
+                  `).join('')}
+                </div>
+
+                ${ui.planSubTab === 'ia' ? `
+                  <div class="space-y-3">
+                    <div class="p-3 rounded-xl bg-[#F8F7F4] border border-dashed border-stone-300 space-y-2">
+                      <label class="block text-xs font-bold text-stone-700">📎 Enviar arquivo base (opcional)</label>
+                      <input type="file" id="exam-source-file" accept=".txt,.md,.csv,.json,.html" class="block w-full text-[11px] text-stone-600" />
+                      ${ui.sourceMaterialName ? `<p class="text-[11px] font-bold text-[#1F4E3D]">✓ Arquivo carregado: ${escapeHtml(ui.sourceMaterialName)}</p>` : ''}
+                      <textarea id="exam-source-text" rows="3" placeholder="Ou cole aqui o texto/conteúdo de apoio para a IA criar as questões..." class="w-full p-2 rounded-lg border border-[#E5E2DC] text-xs">${escapeHtml(ui.sourceMaterialText)}</textarea>
+                    </div>
+                    <button type="button" data-action="generate-ai-exam" ${ui.isBusy ? 'disabled' : ''}
+                      class="w-full py-2.5 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold hover:bg-[#173b2e]">
+                      ${ui.isBusy ? '⏳ Gerando questões...' : '✨ Gerar Questões com IA'}
+                    </button>
+                  </div>
+                ` : ''}
+
+                ${ui.planSubTab === 'manual' ? `
+                  <form id="manual-question-form" class="space-y-2.5">
+                    <textarea name="statement" rows="2" required placeholder="Enunciado da questão..." class="w-full p-2.5 rounded-xl border border-[#E5E2DC] text-xs"></textarea>
+                    <div class="grid grid-cols-2 gap-1.5">
+                      <input type="text" name="opt0" required placeholder="Alternativa A" class="px-2.5 py-1.5 rounded-lg border border-[#E5E2DC] text-xs" />
+                      <input type="text" name="opt1" required placeholder="Alternativa B" class="px-2.5 py-1.5 rounded-lg border border-[#E5E2DC] text-xs" />
+                      <input type="text" name="opt2" required placeholder="Alternativa C" class="px-2.5 py-1.5 rounded-lg border border-[#E5E2DC] text-xs" />
+                      <input type="text" name="opt3" required placeholder="Alternativa D" class="px-2.5 py-1.5 rounded-lg border border-[#E5E2DC] text-xs" />
+                    </div>
+                    <div class="flex items-center justify-between gap-2">
+                      <select name="correctIndex" class="px-3 py-1.5 rounded-xl border border-[#E5E2DC] text-xs font-bold bg-white">
+                        <option value="0">Gabarito: A</option>
+                        <option value="1">Gabarito: B</option>
+                        <option value="2">Gabarito: C</option>
+                        <option value="3">Gabarito: D</option>
+                      </select>
+                      <button type="submit" class="px-4 py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold">+ Adicionar Questão</button>
+                    </div>
+                  </form>
+                ` : ''}
+
+                ${ui.planSubTab === 'pei' ? `
+                  <div class="space-y-3">
+                    <div class="p-2.5 rounded-xl bg-[#FDF8E4] border border-[#F0DC82] text-[11px] text-amber-950">
+                      <strong>Adaptação Silenciosa:</strong> A folha adaptada mantém exatamente a mesma estética visual da prova regular, sem nenhum rótulo ou código que exponha o aluno.
+                    </div>
+                    <div class="space-y-1.5">
+                      ${PEI_CONDITIONS.map(p => {
+                        const checked = ui.selectedPeiIds.includes(p.id);
+                        return `
+                          <label class="flex items-start gap-2 p-2 rounded-xl border ${checked ? 'border-[#1F4E3D] bg-emerald-50/50' : 'border-[#E5E2DC]'} cursor-pointer">
+                            <input type="checkbox" data-action="toggle-pei-select" data-id="${p.id}" ${checked ? 'checked' : ''} class="mt-0.5 accent-[#1F4E3D]" />
+                            <div>
+                              <p class="text-xs font-bold">${p.label}</p>
+                              <p class="text-[10px] text-stone-500">${p.desc}</p>
+                            </div>
+                          </label>
+                        `;
+                      }).join('')}
+                    </div>
+                    <button type="button" data-action="generate-silent-pei"
+                      class="w-full py-2.5 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold hover:bg-[#173b2e]">
+                      🤝 Gerar Versão Silenciosa Combinada (${ui.selectedPeiIds.length})
+                    </button>
+                  </div>
+                ` : ''}
+
+                ${ui.planSubTab === 'cabecalhos' ? `
+                  <div class="space-y-3">
+                    <div class="grid grid-cols-2 bg-[#F3F1EC] p-1 rounded-xl gap-1">
+                      <button type="button" data-action="set-header-target" data-target="regular"
+                        class="py-1.5 rounded-lg text-[11px] font-bold ${ui.headerEditorTarget === 'regular' ? 'bg-[#1F4E3D] text-white' : 'text-stone-700'}">
+                        Não Adaptado (Regular)
+                      </button>
+                      <button type="button" data-action="set-header-target" data-target="adapted"
+                        class="py-1.5 rounded-lg text-[11px] font-bold ${ui.headerEditorTarget === 'adapted' ? 'bg-[#1F4E3D] text-white' : 'text-stone-700'}">
+                        Adaptado (Silencioso)
+                      </button>
+                    </div>
+
+                    <div>
+                      <label class="block text-[10px] font-bold text-stone-500 mb-1">Linha Superior ({colegio}, {materia})</label>
+                      <input type="text" data-action="edit-header-field" data-field="institutionLine" value="${escapeHtml(activeEditorHdr.institutionLine)}" class="w-full px-3 py-1.5 rounded-xl border border-[#E5E2DC] text-xs" />
+                    </div>
+                    <div class="grid grid-cols-2 gap-2">
+                      <div>
+                        <label class="block text-[10px] font-bold text-stone-500 mb-1">Selo ({tipo})</label>
+                        <input type="text" data-action="edit-header-field" data-field="badgeText" value="${escapeHtml(activeEditorHdr.badgeText)}" class="w-full px-3 py-1.5 rounded-xl border border-[#E5E2DC] text-xs font-bold" />
+                      </div>
+                      <div>
+                        <label class="block text-[10px] font-bold text-stone-500 mb-1">Estilo Borda</label>
+                        <select data-action="edit-header-field" data-field="borderStyle" class="w-full px-2 py-1.5 rounded-xl border border-[#E5E2DC] text-xs bg-white">
+                          <option value="box" ${activeEditorHdr.borderStyle === 'box' ? 'selected' : ''}>Caixa completa</option>
+                          <option value="line" ${activeEditorHdr.borderStyle === 'line' ? 'selected' : ''}>Linha inferior</option>
+                          <option value="minimal" ${activeEditorHdr.borderStyle === 'minimal' ? 'selected' : ''}>Minimalista</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold text-stone-500 mb-1">Bimestre / Valor</label>
+                      <input type="text" data-action="edit-header-field" data-field="bimesterText" value="${escapeHtml(activeEditorHdr.bimesterText)}" class="w-full px-3 py-1.5 rounded-xl border border-[#E5E2DC] text-xs" />
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-bold text-stone-500 mb-1">Instruções Gerais</label>
+                      <textarea rows="2" data-action="edit-header-field" data-field="instructions" class="w-full px-3 py-1.5 rounded-xl border border-[#E5E2DC] text-xs">${escapeHtml(activeEditorHdr.instructions)}</textarea>
+                    </div>
+                    <div class="flex flex-wrap gap-3 text-xs">
+                      <label class="flex items-center gap-1 cursor-pointer">
+                        <input type="checkbox" data-action="toggle-header-bool" data-field="showTeacher" ${activeEditorHdr.showTeacher ? 'checked' : ''} class="accent-[#1F4E3D]" /> Docente
+                      </label>
+                      <label class="flex items-center gap-1 cursor-pointer">
+                        <input type="checkbox" data-action="toggle-header-bool" data-field="showStudentLine" ${activeEditorHdr.showStudentLine ? 'checked' : ''} class="accent-[#1F4E3D]" /> Estudante
+                      </label>
+                      <label class="flex items-center gap-1 cursor-pointer">
+                        <input type="checkbox" data-action="toggle-header-bool" data-field="showDateLine" ${activeEditorHdr.showDateLine ? 'checked' : ''} class="accent-[#1F4E3D]" /> Data
+                      </label>
+                    </div>
+                  </div>
+                ` : ''}
+
+                ${ui.planSubTab === 'modelo_escola' ? `
+                  <div class="space-y-3">
+                    <p class="text-xs text-stone-600">Envie ou cole o modelo oficial de plano de aula da escola para preenchimento rápido:</p>
+                    <input type="file" id="school-template-file" accept=".txt,.md,.doc,.html" class="block w-full text-[11px]" />
+                    ${(schoolTemplates || []).map(tpl => `
+                      <div class="p-3 rounded-xl bg-[#F8F7F4] border border-[#E5E2DC] space-y-1.5">
+                        <p class="text-xs font-extrabold">${escapeHtml(tpl.name)} (${escapeHtml(tpl.schoolName)})</p>
+                        <textarea rows="5" class="w-full p-2 rounded-lg border border-stone-200 text-xs font-mono">${escapeHtml(tpl.content)}</textarea>
+                      </div>
+                    `).join('')}
+                  </div>
+                ` : ''}
+              </div>
+
+              <!-- Coluna Direita: Folha de Pré-Visualização e Impressão -->
+              <div id="print-area" class="lg:col-span-7 bg-white rounded-2xl border border-[#E5E2DC] p-5 space-y-4">
+                <div class="no-print flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E5E2DC]">
+                  <div class="flex flex-wrap gap-1 bg-[#F3F1EC] p-1 rounded-xl">
+                    <button type="button" data-action="set-exam-preview" data-tab="padrao"
+                      class="px-3 py-1.5 rounded-lg text-xs font-bold ${ui.examPreviewTab === 'padrao' ? 'bg-white shadow-2xs' : 'text-stone-600'}">
+                      Versão Padrão
+                    </button>
+                    <button type="button" data-action="set-exam-preview" data-tab="versao_b"
+                      class="px-3 py-1.5 rounded-lg text-xs font-bold ${ui.examPreviewTab === 'versao_b' ? 'bg-white shadow-2xs' : 'text-stone-600'}">
+                      Versão B
+                    </button>
+                    ${currentExam.adaptedQuestions ? `
+                      <button type="button" data-action="set-exam-preview" data-tab="silenciosa"
+                        class="px-3 py-1.5 rounded-lg text-xs font-bold ${ui.examPreviewTab === 'silenciosa' ? 'bg-[#1F4E3D] text-white' : 'text-stone-700'}">
+                        Versão Silenciosa
+                      </button>
+                    ` : ''}
+                    <button type="button" data-action="set-exam-preview" data-tab="gabarito"
+                      class="px-3 py-1.5 rounded-lg text-xs font-bold ${ui.examPreviewTab === 'gabarito' ? 'bg-white shadow-2xs' : 'text-stone-600'}">
+                      Gabarito
+                    </button>
+                  </div>
+                  <button type="button" onclick="window.print()" class="px-3.5 py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold">
+                    🖨️ Imprimir Folha
+                  </button>
+                </div>
+
+                <!-- Cabeçalho Renderizado -->
+                <div class="${borderClass}">
+                  <div class="flex items-center justify-between border-b border-stone-300 pb-2 mb-2">
+                    <span class="text-xs font-bold uppercase text-stone-600">${escapeHtml(resolveTokens(printHdr.institutionLine))}</span>
+                    <span class="text-xs font-extrabold px-2 py-0.5 rounded bg-stone-200 text-stone-800">
+                      ${ui.examPreviewTab === 'versao_b' ? 'VERSÃO B' : ui.examPreviewTab === 'gabarito' ? 'GABARITO DO PROFESSOR' : escapeHtml(resolveTokens(printHdr.badgeText))}
+                    </span>
+                  </div>
+                  <h4 class="text-base font-extrabold text-stone-900">${escapeHtml(currentExam.title)}</h4>
+                  <p class="text-xs text-stone-600 mt-0.5">
+                    ${printHdr.showTeacher ? `Docente: ${escapeHtml(teacher.title)} ${escapeHtml(teacher.name)} • ` : ''}
+                    ${printHdr.showClass ? `Turma: <strong>${escapeHtml(targetCls?.name || '')}</strong> (${escapeHtml(targetCls?.school || '')}) ` : ''}
+                    ${printHdr.showBimester ? `• ${escapeHtml(resolveTokens(printHdr.bimesterText))}` : ''}
+                  </p>
+                  ${(printHdr.showStudentLine || printHdr.showDateLine) ? `
+                    <div class="mt-2.5 pt-2 border-t border-stone-200 flex flex-wrap justify-between gap-2 text-[11px] text-stone-600">
+                      ${printHdr.showStudentLine ? `<span>Estudante: _______________________________________</span>` : ''}
+                      ${printHdr.showDateLine ? `<span>Data: ___/___/2026</span>` : ''}
+                    </div>
+                  ` : ''}
+                  ${printHdr.instructions ? `<p class="mt-2 pt-2 border-t border-stone-200 text-xs text-stone-700">${escapeHtml(resolveTokens(printHdr.instructions))}</p>` : ''}
+                </div>
+
+                <!-- Questões -->
+                <div class="space-y-4">
+                  ${displayedQuestions.map((q, idx) => `
+                    <div class="p-3 rounded-xl border border-stone-200 space-y-2">
+                      <div class="flex items-start justify-between gap-2">
+                        <p class="text-xs font-bold text-stone-900 leading-relaxed">${idx + 1}. ${q.statement}</p>
+                        <button type="button" data-action="delete-question" data-id="${escapeHtml(q.id)}" class="no-print text-[11px] text-red-500 hover:underline shrink-0">Excluir</button>
+                      </div>
+                      <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pl-3">
+                        ${(q.options || []).map((opt, oIdx) => {
+                          const isCorr = ui.examPreviewTab === 'gabarito' && oIdx === q.correctIndex;
+                          return `
+                            <div class="text-xs px-2.5 py-1.5 rounded-lg ${isCorr ? 'bg-emerald-100 text-emerald-950 font-extrabold border border-emerald-300' : 'text-stone-700'}">
+                              (${['A', 'B', 'C', 'D'][oIdx]}) ${escapeHtml(opt)}
+                            </div>
+                          `;
+                        }).join('')}
+                      </div>
+                      ${ui.examPreviewTab === 'gabarito' && q.explanation ? `
+                        <p class="text-[11px] text-emerald-900 bg-emerald-50 p-2 rounded-lg"><strong>Resolução:</strong> ${escapeHtml(q.explanation)}</p>
+                      ` : ''}
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      // =========================================================================
+      // ABA 6: PARECERES INDIVIDUAIS (LGPD + NOTAS + FALTAS BIMESTRAIS + EDIÇÃO)
+      // =========================================================================
+      function renderPareceresView() {
+        const { classes, teacher } = ui.vault;
+        const cls = classes.find(c => c.id === ui.selectedClassId) || classes[0];
+        const student = cls?.students.find(s => s.id === ui.selectedParecerStudentId) || cls?.students[0];
+        if (!cls || !student) return `<p class="text-xs text-stone-500">Cadastre uma turma e alunos primeiro.</p>`;
+
+        const grades = calcStudentGrades(student, teacher.passingGrade);
+        const abs = getStudentBimesterAbsences(cls, student.id);
+        const anonCode = `A-${student.num.toString().padStart(2, '0')}`;
+
+        return `
+          <div class="space-y-5">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h1 class="text-2xl font-extrabold">Pareceres Individuais com Privacidade LGPD</h1>
+                <p class="text-xs text-stone-500">O nome do estudante é substituído pelo código <strong>${anonCode}</strong> antes do envio à IA e restaurado automaticamente ao final.</p>
+              </div>
+              <select id="parecer-class-select" class="px-3.5 py-2 rounded-xl border border-[#E5E2DC] bg-white text-xs font-extrabold">
+                ${classes.map(c => `<option value="${escapeHtml(c.id)}" ${c.id === cls.id ? 'selected' : ''}>${escapeHtml(c.name)} — ${escapeHtml(c.school)}</option>`).join('')}
+              </select>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              <!-- Lista de Alunos -->
+              <div class="lg:col-span-4 bg-white rounded-2xl border border-[#E5E2DC] p-3 space-y-1.5 max-h-[560px] overflow-y-auto">
+                ${cls.students.map(st => {
+                  const stAbs = getStudentBimesterAbsences(cls, st.id);
+                  const stG = calcStudentGrades(st, teacher.passingGrade);
+                  return `
+                    <button type="button" data-action="select-parecer-student" data-id="${escapeHtml(st.id)}"
+                      class="w-full text-left p-3 rounded-xl border transition ${st.id === student.id ? 'bg-[#1F4E3D] text-white border-[#1F4E3D]' : 'bg-[#F8F7F4] border-[#E5E2DC] hover:bg-[#EAE6DC]'}">
+                      <p class="text-xs font-extrabold">${st.num}. ${escapeHtml(st.name)}</p>
+                      <p class="text-[11px] ${st.id === student.id ? 'text-emerald-100' : 'text-stone-500'}">
+                        Média: ${stG.avg.replace('.', ',')} • Faltas: ${stAbs.total} • ${(st.notes || []).length} anotação(ões)
+                      </p>
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+
+              <!-- Dossiê e Gerador -->
+              <div class="lg:col-span-8 bg-white rounded-2xl border border-[#E5E2DC] p-5 space-y-4">
+                <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E5E2DC]">
+                  <div>
+                    <h3 class="text-base font-extrabold">${escapeHtml(student.name)}</h3>
+                    <p class="text-xs text-stone-500">${escapeHtml(cls.name)} — ${escapeHtml(cls.school)} • Código LGPD: <span class="px-2 py-0.5 rounded bg-[#F5E6A8] text-amber-950 font-bold">${anonCode}</span></p>
+                  </div>
+                </div>
+
+                <!-- Quadro de Notas e Faltas por Bimestre -->
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div class="p-3.5 rounded-xl bg-[#F8F7F4] border border-[#E5E2DC]">
+                    <p class="text-[11px] font-extrabold uppercase text-stone-500 mb-2">Notas por Bimestre (Média: ${grades.avg.replace('.', ',')})</p>
+                    <div class="grid grid-cols-4 gap-2 text-center">
+                      ${['b1', 'b2', 'b3', 'b4'].map((f, i) => `
+                        <div class="bg-white p-2 rounded-lg border border-stone-200">
+                          <span class="block text-[10px] text-stone-400">${i + 1}º Bim.</span>
+                          <span class="text-xs font-extrabold">${student[f] !== null && student[f] !== undefined ? formatNumberBR(student[f]) : '-'}</span>
+                        </div>
+                      `).join('')}
+                    </div>
+                  </div>
+
+                  <div class="p-3.5 rounded-xl bg-[#F8F7F4] border border-[#E5E2DC]">
+                    <p class="text-[11px] font-extrabold uppercase text-stone-500 mb-2">Faltas por Bimestre (Total: ${abs.total})</p>
+                    <div class="grid grid-cols-4 gap-2 text-center">
+                      ${['1º bim.', '2º bim.', '3º bim.', '4º bim.'].map((b, i) => `
+                        <div class="bg-white p-2 rounded-lg border border-stone-200">
+                          <span class="block text-[10px] text-stone-400">${i + 1}º Bim.</span>
+                          <span class="text-xs font-extrabold ${abs[b] > 0 ? 'text-red-600' : 'text-stone-700'}">${abs[b]}</span>
+                        </div>
+                      `).join('')}
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Anotações Individuais (Adicionar, Editar e Excluir) -->
+                <div class="space-y-2">
+                  <p class="text-xs font-extrabold">Anotações Pedagógicas Registradas</p>
+                  <form id="add-student-note-form" class="flex gap-2">
+                    <input type="text" name="noteText" required placeholder="Registrar nova observação sobre participação, avanços ou dificuldades..." class="flex-1 px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs" />
+                    <button type="submit" class="px-3.5 py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold">+ Anotar</button>
+                  </form>
+
+                  <div class="space-y-1.5">
+                    ${(student.notes || []).length === 0 ? `<p class="text-xs text-stone-400">Nenhuma observação registrada.</p>` : (student.notes || []).map((nt, idx) => `
+                      <div class="p-2.5 rounded-xl bg-[#F8F7F4] border border-[#E5E2DC] flex items-center justify-between gap-2">
+                        <span class="text-xs text-stone-800">• ${escapeHtml(nt)}</span>
+                        <div class="flex gap-1 shrink-0">
+                          <button type="button" data-action="edit-student-note" data-idx="${idx}" class="px-2 py-0.5 rounded bg-white border border-stone-200 text-[11px]">✏️</button>
+                          <button type="button" data-action="delete-student-note" data-idx="${idx}" class="px-2 py-0.5 rounded bg-red-50 text-red-700 text-[11px]">🗑️</button>
+                        </div>
+                      </div>
+                    `).join('')}
+                  </div>
+                </div>
+
+                <button type="button" data-action="generate-parecer" ${ui.isBusy ? 'disabled' : ''}
+                  class="w-full py-2.5 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold hover:bg-[#173b2e]">
+                  ${ui.isBusy ? '⏳ Redigindo parecer com código anônimo...' : `✨ Gerar Parecer Descritivo (${anonCode} → ${escapeHtml(student.name)})`}
+                </button>
+
+                ${ui.generatedParecer ? `
+                  <div class="p-4 rounded-2xl bg-[#FDF8E4] border border-[#F0DC82] space-y-2">
+                    <div class="flex items-center justify-between">
+                      <span class="text-xs font-extrabold text-amber-950">Parecer Gerado (Pronto para o Boletim / Coordenação)</span>
+                      <button type="button" data-action="copy-parecer" class="px-2.5 py-1 rounded-lg bg-white text-xs font-bold border border-amber-300">Copiar Texto</button>
+                    </div>
+                    <textarea id="parecer-output-text" rows="5" class="w-full p-3 rounded-xl bg-white border border-amber-200 text-xs leading-relaxed">${escapeHtml(ui.generatedParecer)}</textarea>
+                  </div>
+                ` : ''}
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      // =========================================================================
+      // ABAS DINÂMICAS PERSONALIZADAS
+      // =========================================================================
+      function renderCustomTabView(tabId) {
+        const tab = (ui.vault.customTabs || []).find(t => t.id === tabId);
+        if (!tab) return `<p class="text-xs text-stone-500">Aba não encontrada.</p>`;
+
+        return `
+          <div class="space-y-5">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h1 class="text-2xl font-extrabold">${escapeHtml(tab.title)}</h1>
+                <p class="text-xs text-stone-500">${escapeHtml(tab.description || 'Aba personalizada do professor')}</p>
+              </div>
+              <button type="button" data-action="delete-custom-tab" data-id="${escapeHtml(tab.id)}"
+                class="px-3 py-1.5 rounded-xl bg-red-50 text-red-700 text-xs font-bold">
+                Excluir esta aba
+              </button>
+            </div>
+
+            <div class="bg-white rounded-2xl border border-[#E5E2DC] p-5 space-y-4">
+              <form id="add-custom-item-form" data-tab-id="${escapeHtml(tab.id)}" class="grid grid-cols-1 md:grid-cols-4 gap-2">
+                <input type="text" name="student" required placeholder="Nome do estudante ou turma" class="px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs" />
+                <input type="text" name="item" required placeholder="Descrição / Item" class="px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs" />
+                <input type="text" name="dueDate" placeholder="Prazo / Data (Ex: 30/05)" class="px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs" />
+                <button type="submit" class="py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold">+ Adicionar Registro</button>
+              </form>
+
+              <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                ${(tab.items || []).map(it => `
+                  <div class="p-3.5 rounded-xl bg-[#F8F7F4] border border-[#E5E2DC] space-y-1.5">
+                    <div class="flex items-center justify-between">
+                      <span class="text-xs font-extrabold">${escapeHtml(it.student)}</span>
+                      <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${it.status === 'Atrasado' ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-800'}">
+                        ${escapeHtml(it.status || 'Ativo')}
+                      </span>
+                    </div>
+                    <p class="text-xs text-stone-700">Item: <strong>${escapeHtml(it.item)}</strong></p>
+                    <p class="text-[11px] text-stone-500">Prazo: ${escapeHtml(it.dueDate || '-')}</p>
+                    <div class="pt-1 flex justify-end gap-2">
+                      <button type="button" data-action="toggle-custom-item-status" data-tab-id="${escapeHtml(tab.id)}" data-item-id="${escapeHtml(it.id)}" class="text-[11px] font-bold text-[#1F4E3D]">Alternar status</button>
+                      <button type="button" data-action="delete-custom-item" data-tab-id="${escapeHtml(tab.id)}" data-item-id="${escapeHtml(it.id)}" class="text-[11px] font-bold text-red-600">Remover</button>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      // =========================================================================
+      // MODAIS (PERFIL DO PROFESSOR, COPIAR NOTAS, CRIAR ABA, ADICIONAR HORÁRIO)
+      // =========================================================================
+      function renderModal() {
+        if (!ui.modal) return '';
+        const { teacher, classes } = ui.vault;
+
+        let title = '';
+        let body = '';
+
+        if (ui.modal.type === 'teacher') {
+          title = 'Perfil e Dados do Professor';
+          body = `
+            <form id="teacher-profile-form" class="space-y-3">
+              <div class="grid grid-cols-3 gap-2">
+                <div>
+                  <label class="block text-[11px] font-bold text-stone-600 mb-1">Tratamento</label>
+                  <select name="title" class="w-full px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs bg-white">
+                    <option value="Prof." ${teacher.title === 'Prof.' ? 'selected' : ''}>Prof.</option>
+                    <option value="Profa." ${teacher.title === 'Profa.' ? 'selected' : ''}>Profa.</option>
+                  </select>
+                </div>
+                <div class="col-span-2">
+                  <label class="block text-[11px] font-bold text-stone-600 mb-1">Nome Completo</label>
+                  <input type="text" name="name" required value="${escapeHtml(teacher.name)}" class="w-full px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs" />
+                </div>
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-stone-600 mb-1">Matéria(s) Lecionada(s) <span class="font-normal text-stone-400">(separe por vírgula)</span></label>
+                <input type="text" name="subjects" required value="${escapeHtml((teacher.subjects || []).join(', '))}" class="w-full px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs" />
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="block text-[11px] font-bold text-stone-600 mb-1">Média de Aprovação</label>
+                  <input type="number" step="0.1" name="passingGrade" value="${teacher.passingGrade}" class="w-full px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-bold text-stone-600 mb-1">Limite Anual de Faltas</label>
+                  <input type="number" name="maxAbsencesDefault" value="${teacher.maxAbsencesDefault}" class="w-full px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs" />
+                </div>
+              </div>
+              <div class="flex justify-end gap-2 pt-2">
+                <button type="button" data-action="close-modal" class="px-4 py-2 rounded-xl border border-[#E5E2DC] text-xs font-bold">Cancelar</button>
+                <button type="submit" class="px-4 py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold">Salvar Alterações</button>
+              </div>
+            </form>
+          `;
+        } else if (ui.modal.type === 'copyGrades') {
+          const cls = classes.find(c => c.id === ui.selectedClassId) || classes[0];
+          const textLines = cls.students.map(s => `${s.num}. ${s.name} | 1ºB: ${formatNumberBR(s.b1) || '-'} | 2ºB: ${formatNumberBR(s.b2) || '-'} | 3ºB: ${formatNumberBR(s.b3) || '-'} | 4ºB: ${formatNumberBR(s.b4) || '-'}`).join('\n');
+          title = `Copiar Notas — ${cls.name} (${cls.school})`;
+          body = `
+            <div class="space-y-3">
+              <textarea id="copy-grades-area" rows="8" readonly class="w-full p-3 rounded-xl bg-[#F8F7F4] border border-[#E5E2DC] text-xs font-mono">${escapeHtml(textLines)}</textarea>
+              <div class="flex justify-end gap-2">
+                <button type="button" data-action="close-modal" class="px-4 py-2 rounded-xl border border-[#E5E2DC] text-xs font-bold">Fechar</button>
+                <button type="button" data-action="exec-copy-grades" class="px-4 py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold">Copiar Lista</button>
+              </div>
+            </div>
+          `;
+        } else if (ui.modal.type === 'createTab') {
+          title = 'Criar Nova Aba Personalizada';
+          body = `
+            <form id="create-custom-tab-form" class="space-y-3">
+              <input type="text" name="title" required placeholder="Nome da aba (Ex: Livros da sala de leitura)" class="w-full px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs" />
+              <input type="text" name="description" placeholder="Descrição breve (opcional)" class="w-full px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs" />
+              <div class="flex justify-end gap-2">
+                <button type="button" data-action="close-modal" class="px-4 py-2 rounded-xl border border-[#E5E2DC] text-xs font-bold">Cancelar</button>
+                <button type="submit" class="px-4 py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold">Criar Aba</button>
+              </div>
+            </form>
+          `;
+        } else if (ui.modal.type === 'addSchedule') {
+          title = 'Adicionar Aula na Grade Semanal';
+          body = `
+            <form id="add-schedule-form" class="space-y-3">
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="block text-[11px] font-bold text-stone-600 mb-1">Dia da Semana</label>
+                  <select name="day" class="w-full px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs bg-white">
+                    ${DAYS_OF_WEEK.map(d => `<option value="${d}">${d}</option>`).join('')}
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-[11px] font-bold text-stone-600 mb-1">Horário Inicial</label>
+                  <input type="time" name="time" value="07:30" required class="w-full px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs" />
+                </div>
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-stone-600 mb-1">Turma e Colégio</label>
+                <select name="classId" class="w-full px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs bg-white">
+                  ${classes.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)} — ${escapeHtml(c.school)} (${escapeHtml(c.subject)})</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-stone-600 mb-1">Tema / Plano (deixe vazio para marcar "Sem plano")</label>
+                <input type="text" name="planTitle" placeholder="Ex: Equações do 1º grau" class="w-full px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs" />
+              </div>
+              <div class="flex justify-end gap-2">
+                <button type="button" data-action="close-modal" class="px-4 py-2 rounded-xl border border-[#E5E2DC] text-xs font-bold">Cancelar</button>
+                <button type="submit" class="px-4 py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold">Salvar Horário</button>
+              </div>
+            </form>
+          `;
+        }
+
+        return `
+          <div class="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+            <div class="bg-white rounded-3xl border border-[#E5E2DC] w-full max-w-md p-6 shadow-xl space-y-4">
+              <div class="flex items-center justify-between pb-2 border-b border-stone-100">
+                <h3 class="text-sm font-extrabold">${escapeHtml(title)}</h3>
+                <button type="button" data-action="close-modal" class="text-stone-400 hover:text-stone-800 text-sm font-bold">✕</button>
+              </div>
+              ${body}
+            </div>
+          </div>
+        `;
+      }
+
+      // =========================================================================
+      // RENDERIZAÇÃO PRINCIPAL
+      // =========================================================================
+      function render() {
+        const root = document.getElementById('app');
+        if (!root) return;
+
+        if (!ui.accountKey || !ui.vault) {
+          root.innerHTML = renderAuthScreen() + renderToast();
+          bindEvents();
+          return;
+        }
+
+        let mainContent = '';
+        if (ui.activeTab === 'hoje') mainContent = renderHojeView();
+        else if (ui.activeTab === 'semana') mainContent = renderSemanaView();
+        else if (ui.activeTab === 'turmas') mainContent = renderTurmasView();
+        else if (ui.activeTab === 'escolas') mainContent = renderEscolasTurmasView();
+        else if (ui.activeTab === 'planos') mainContent = renderPlanosProvasView();
+        else if (ui.activeTab === 'pareceres') mainContent = renderPareceresView();
+        else if (ui.activeTab.startsWith('custom:')) mainContent = renderCustomTabView(ui.activeTab.slice(7));
+
+        root.innerHTML = `
+          <div class="min-h-screen flex flex-col lg:flex-row">
+            ${renderSidebar()}
+            <main class="flex-1 p-4 md:p-7 max-w-7xl mx-auto w-full">
+              ${mainContent}
+            </main>
+          </div>
+          ${renderModal()}
+          ${renderToast()}
+        `;
+        bindEvents();
+      }
+
+      function renderToast() {
+        if (!ui.toast) return '';
+        return `
+          <div class="fixed bottom-4 right-4 z-50 px-4 py-3 rounded-2xl shadow-lg text-xs font-bold text-white ${ui.toast.isError ? 'bg-red-600' : 'bg-[#1F4E3D]'}">
+            ${escapeHtml(ui.toast.msg)}
+          </div>
+        `;
+      }
+
+      // =========================================================================
+      // VINCULAÇÃO DE EVENTOS INTERATIVOS
+      // =========================================================================
+      function bindEvents() {
+        // Login / Registro
+        const authForm = document.getElementById('auth-form');
+        if (authForm) {
+          authForm.onsubmit = (e) => {
+            e.preventDefault();
+            const fd = new FormData(authForm);
+            const email = String(fd.get('email') || '').trim().toLowerCase();
+            const pass = String(fd.get('password') || '');
+            const shared = fd.get('sharedComputer') === 'on';
+            const accounts = JSON.parse(safeGetItem(localStorage, ACCOUNTS_KEY) || '{}');
+            const passHash = simpleHash(email + '::' + pass);
+
+            if (ui.authMode === 'register') {
+              const name = String(fd.get('name') || '').trim();
+              const title = String(fd.get('title') || 'Prof.');
+              const subjects = String(fd.get('subjects') || 'Matemática').split(',').map(s => s.trim()).filter(Boolean);
+              const accKey = simpleHash(email);
+              accounts[accKey] = { email, passHash, name, title, subjects };
+              safeSetItem(localStorage, ACCOUNTS_KEY, JSON.stringify(accounts));
+
+              const newVault = createDemoVault({ name, title, email, subjects });
+              ui.accountKey = accKey;
+              ui.isSharedComputer = shared;
+              ui.vault = newVault;
+              saveVault();
+              safeSetItem(shared ? sessionStorage : localStorage, ACTIVE_SESSION_KEY, JSON.stringify({ accountKey: accKey, shared }));
+              showToast(`Bem-vindo(a), ${title} ${name}!`);
+            } else {
+              const accKey = simpleHash(email);
+              const found = accounts[accKey];
+              if (!found || found.passHash !== passHash) {
+                showToast('E-mail ou senha inválidos. Crie seu perfil ou use o acesso demonstrativo.', true);
+                return;
+              }
+              const storage = shared ? sessionStorage : localStorage;
+              const existingVault = safeGetItem(storage, VAULT_PREFIX + accKey) || safeGetItem(localStorage, VAULT_PREFIX + accKey);
+              ui.accountKey = accKey;
+              ui.isSharedComputer = shared;
+              ui.vault = existingVault ? JSON.parse(existingVault) : createDemoVault(found);
+              saveVault();
+              safeSetItem(storage, ACTIVE_SESSION_KEY, JSON.stringify({ accountKey: accKey, shared }));
+              showToast(`Sessão iniciada com sucesso!`);
+            }
+          };
+        }
+
+        // Importar backup na tela de login
+        const authImport = document.getElementById('auth-import-backup');
+        if (authImport) {
+          authImport.onchange = (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (ev) => {
+              try {
+                const parsed = JSON.parse(ev.target.result);
+                if (!parsed.teacher || !parsed.classes) throw new Error('Arquivo inválido');
+                const accKey = simpleHash(parsed.teacher.email || 'backup_' + Date.now());
+                ui.accountKey = accKey;
+                ui.isSharedComputer = false;
+                ui.vault = parsed;
+                saveVault();
+                safeSetItem(localStorage, ACTIVE_SESSION_KEY, JSON.stringify({ accountKey: accKey, shared: false }));
+                showToast('Backup restaurado com sucesso!');
+              } catch (err) {
+                showToast('Não foi possível ler o arquivo de backup.', true);
+              }
+            };
+            reader.readAsText(file);
+          };
+        }
+
+        // Botões com data-action
+        document.querySelectorAll('[data-action]').forEach(el => {
+          el.onclick = async () => {
+            const act = el.getAttribute('data-action');
+
+            if (act === 'set-auth-mode') {
+              ui.authMode = el.getAttribute('data-mode');
+              render();
+            } else if (act === 'demo-login') {
+              const accKey = 'demo_renata';
+              const existing = safeGetItem(localStorage, VAULT_PREFIX + accKey);
+              ui.accountKey = accKey;
+              ui.isSharedComputer = false;
+              ui.vault = existing ? JSON.parse(existing) : createDemoVault();
+              saveVault();
+              safeSetItem(localStorage, ACTIVE_SESSION_KEY, JSON.stringify({ accountKey: accKey, shared: false }));
+              showToast('Perfil demonstrativo da Profa. Renata carregado!');
+            } else if (act === 'logout') {
+              safeRemoveItem(sessionStorage, ACTIVE_SESSION_KEY);
+              safeRemoveItem(localStorage, ACTIVE_SESSION_KEY);
+              if (ui.isSharedComputer && ui.accountKey) {
+                safeRemoveItem(sessionStorage, VAULT_PREFIX + ui.accountKey);
+              }
+              ui.accountKey = null;
+              ui.vault = null;
+              render();
+            } else if (act === 'export-backup') {
+              const blob = new Blob([JSON.stringify(ui.vault, null, 2)], { type: 'application/json' });
+              const a = document.createElement('a');
+              a.href = URL.createObjectURL(blob);
+              a.download = `backup_docente_${ui.vault.teacher.name.replace(/\s+/g, '_').toLowerCase()}.json`;
+              a.click();
+              showToast('Arquivo de backup (.json) baixado!');
+            } else if (act === 'nav') {
+              ui.activeTab = el.getAttribute('data-tab');
+              render();
+            } else if (act === 'select-class-and-go') {
+              ui.selectedClassId = el.getAttribute('data-class-id');
+              ui.turmasSubTab = el.getAttribute('data-subtab') || 'chamada';
+              ui.activeTab = 'turmas';
+              render();
+            } else if (act === 'set-turmas-subtab') {
+              ui.turmasSubTab = el.getAttribute('data-subtab');
+              render();
+            } else if (act === 'toggle-attendance-status') {
+              const stId = el.getAttribute('data-student-id');
+              const cls = ui.vault.classes.find(c => c.id === ui.selectedClassId);
+              if (!cls) return;
+              let entry = (cls.attendanceHistory || []).find(h => h.date === ui.attendanceDate);
+              if (!entry) {
+                entry = { id: 'att-' + Date.now(), date: ui.attendanceDate, bimester: ui.attendanceBimester, topic: ui.attendanceTopic, records: {} };
+                cls.attendanceHistory.push(entry);
+              }
+              const cur = entry.records[stId] || 'P';
+              const next = cur === 'P' ? 'F' : cur === 'F' ? 'FJ' : 'P';
+              if (next === 'P') delete entry.records[stId];
+              else entry.records[stId] = next;
+              saveVault();
+              render();
+            } else if (act === 'save-attendance') {
+              const cls = ui.vault.classes.find(c => c.id === ui.selectedClassId);
+              const dateVal = document.getElementById('att-date-input')?.value || ui.attendanceDate;
+              const bimVal = document.getElementById('att-bim-input')?.value || ui.attendanceBimester;
+              const topVal = document.getElementById('att-topic-input')?.value || '';
+              ui.attendanceDate = dateVal;
+              ui.attendanceBimester = bimVal;
+              ui.attendanceTopic = topVal;
+
+              let entry = (cls.attendanceHistory || []).find(h => h.date === dateVal);
+              if (!entry) {
+                entry = { id: 'att-' + Date.now(), date: dateVal, bimester: bimVal, topic: topVal, records: {} };
+                cls.attendanceHistory.push(entry);
+              } else {
+                entry.bimester = bimVal;
+                entry.topic = topVal;
+              }
+              saveVault();
+              showToast(`Chamada do dia ${dateVal.split('-').reverse().join('/')} salva!`);
+            } else if (act === 'select-att-date') {
+              ui.attendanceDate = el.getAttribute('data-date');
+              render();
+            } else if (act === 'apply-omr-grade') {
+              const cls = ui.vault.classes.find(c => c.id === ui.selectedClassId);
+              const stId = document.getElementById('omr-student-select')?.value;
+              const st = cls?.students.find(s => s.id === stId);
+              const qs = ui.vault.currentExam.questions || [];
+              if (!st || qs.length === 0) return;
+              let hits = 0;
+              qs.forEach((q, idx) => {
+                const checked = document.querySelector(`input[name="omr-q-${idx}"]:checked`);
+                if (checked && Number(checked.value) === q.correctIndex) hits++;
+              });
+              const score = Number(((hits / qs.length) * 10).toFixed(1));
+              st.b2 = score;
+              saveVault();
+              showToast(`Nota ${String(score).replace('.', ',')} (${hits}/${qs.length} acertos) lançada para ${st.name}!`);
+            } else if (act === 'set-plan-subtab') {
+              ui.planSubTab = el.getAttribute('data-subtab');
+              render();
+            } else if (act === 'set-header-target') {
+              ui.headerEditorTarget = el.getAttribute('data-target');
+              render();
+            } else if (act === 'toggle-header-bool') {
+              const field = el.getAttribute('data-field');
+              const targetObj = ui.headerEditorTarget === 'adapted' ? ui.vault.adaptedHeader : ui.vault.regularHeader;
+              targetObj[field] = !targetObj[field];
+              saveVault();
+              render();
+            } else if (act === 'set-exam-preview') {
+              ui.examPreviewTab = el.getAttribute('data-tab');
+              render();
+            } else if (act === 'toggle-pei-select') {
+              const pid = el.getAttribute('data-id');
+              if (ui.selectedPeiIds.includes(pid)) {
+                ui.selectedPeiIds = ui.selectedPeiIds.filter(x => x !== pid);
+              } else {
+                ui.selectedPeiIds.push(pid);
+              }
+              render();
+            } else if (act === 'generate-silent-pei') {
+              if (ui.selectedPeiIds.length === 0) {
+                showToast('Selecione pelo menos uma condição PEI.', true);
+                return;
+              }
+              const adapted = ui.vault.currentExam.questions.map(q => ({
+                ...q,
+                statement: q.statement
+                  .replace('Mantendo o mesmo preço por quilo,', 'Passo 1: Descubra o valor de 1 kg. Passo 2:')
+                  .replace('Em qual situação abaixo', 'Leia com atenção e marque a opção em que')
+              }));
+              ui.vault.currentExam.adaptedQuestions = adapted;
+              ui.examPreviewTab = 'silenciosa';
+              saveVault();
+              showToast('Versão Silenciosa gerada sem rótulos identificadores!');
+            } else if (act === 'generate-ai-exam') {
+              ui.isBusy = true;
+              render();
+              const topic = ui.vault.currentExam.title || 'Conteúdo da disciplina';
+              const baseTxt = document.getElementById('exam-source-text')?.value || ui.sourceMaterialText;
+              const aiRes = await callGeminiText(
+                `Crie 3 questões de múltipla escolha em português sobre "${topic}". ${baseTxt ? 'Baseie-se neste texto: ' + baseTxt.slice(0, 1500) : ''} Retorne em formato claro.`
+              );
+              if (aiRes) {
+                ui.vault.currentExam.questions.push({
+                  id: 'q-' + Date.now(),
+                  statement: `Com base no tema "${topic}"${ui.sourceMaterialName ? ' (' + ui.sourceMaterialName + ')' : ''}, analise a afirmativa correta:`,
+                  options: [
+                    'Aplica diretamente os conceitos fundamentais estudados em sala.',
+                    'Desconsidera a relação proporcional entre os elementos.',
+                    'Inverte os critérios estabelecidos no material de apoio.',
+                    'Nenhuma das alternativas anteriores.'
+                  ],
+                  correctIndex: 0,
+                  explanation: aiRes.slice(0, 180)
+                });
+              } else {
+                ui.vault.currentExam.questions.push({
+                  id: 'q-' + Date.now(),
+                  statement: `Sobre "${topic}"${ui.sourceMaterialName ? ' (conforme material ' + ui.sourceMaterialName + ')' : ''}, assinale a alternativa correta:`,
+                  options: [
+                    'A análise cuidadosa dos dados permite identificar a solução exata.',
+                    'Os valores são independentes e não possuem relação lógica.',
+                    'O resultado permanece inalterado independentemente das variáveis.',
+                    'Não é possível estabelecer comparação entre os termos.'
+                  ],
+                  correctIndex: 0,
+                  explanation: 'Questão elaborada a partir do tema/material informado.'
+                });
+              }
+              ui.isBusy = false;
+              saveVault();
+              showToast('Nova questão adicionada à avaliação!');
+            } else if (act === 'delete-question') {
+              const qid = el.getAttribute('data-id');
+              ui.vault.currentExam.questions = ui.vault.currentExam.questions.filter(q => q.id !== qid);
+              saveVault();
+              render();
+            } else if (act === 'select-parecer-student') {
+              ui.selectedParecerStudentId = el.getAttribute('data-id');
+              ui.generatedParecer = '';
+              render();
+            } else if (act === 'delete-student-note') {
+              const idx = Number(el.getAttribute('data-idx'));
+              const cls = ui.vault.classes.find(c => c.id === ui.selectedClassId) || ui.vault.classes[0];
+              const st = cls?.students.find(s => s.id === ui.selectedParecerStudentId) || cls?.students[0];
+              if (st) {
+                st.notes.splice(idx, 1);
+                saveVault();
+                showToast('Observação removida.');
+              }
+            } else if (act === 'edit-student-note') {
+              const idx = Number(el.getAttribute('data-idx'));
+              const cls = ui.vault.classes.find(c => c.id === ui.selectedClassId) || ui.vault.classes[0];
+              const st = cls?.students.find(s => s.id === ui.selectedParecerStudentId) || cls?.students[0];
+              if (st) {
+                const updated = prompt('Editar anotação:', st.notes[idx]);
+                if (updated !== null && updated.trim()) {
+                  st.notes[idx] = updated.trim();
+                  saveVault();
+                  showToast('Observação atualizada!');
+                }
+              }
+            } else if (act === 'generate-parecer') {
+              const cls = ui.vault.classes.find(c => c.id === ui.selectedClassId) || ui.vault.classes[0];
+              const st = cls?.students.find(s => s.id === ui.selectedParecerStudentId) || cls?.students[0];
+              if (!cls || !st) return;
+              const grades = calcStudentGrades(st, ui.vault.teacher.passingGrade);
+              const abs = getStudentBimesterAbsences(cls, st.id);
+              const notesText = (st.notes || []).join(' ') || 'Participa das propostas desenvolvidas em sala de aula.';
+
+              ui.generatedParecer = `No decorrer do período letivo na disciplina de ${cls.subject} (${cls.school} — ${cls.name}), o(a) estudante ${st.name} apresentou média parcial de ${grades.avg.replace('.', ',')} (1º Bim.: ${formatNumberBR(st.b1) || '-'}; 2º Bim.: ${formatNumberBR(st.b2) || '-'}; 3º Bim.: ${formatNumberBR(st.b3) || '-'}; 4º Bim.: ${formatNumberBR(st.b4) || '-'}) e registrou ${abs.total} falta(s) acumulada(s) (1ºB: ${abs['1º bim.']}, 2ºB: ${abs['2º bim.']}, 3ºB: ${abs['3º bim.']}, 4ºB: ${abs['4º bim.']}). Em relação ao acompanhamento pedagógico: ${notesText} Seguiremos fortalecendo a autonomia e o acompanhamento contínuo nas próximas etapas.`;
+              render();
+              showToast('Parecer descritivo gerado com privacidade!');
+            } else if (act === 'copy-parecer') {
+              const txt = document.getElementById('parecer-output-text')?.value || ui.generatedParecer;
+              navigator.clipboard?.writeText(txt);
+              showToast('Parecer copiado para a área de transferência!');
+            } else if (act === 'open-modal') {
+              ui.modal = { type: el.getAttribute('data-modal') };
+              render();
+            } else if (act === 'close-modal') {
+              ui.modal = null;
+              render();
+            } else if (act === 'exec-copy-grades') {
+              const txt = document.getElementById('copy-grades-area')?.value || '';
+              navigator.clipboard?.writeText(txt);
+              ui.modal = null;
+              showToast('Notas copiadas com sucesso!');
+            } else if (act === 'delete-schedule') {
+              const id = el.getAttribute('data-id');
+              ui.vault.schedule = ui.vault.schedule.filter(s => s.id !== id);
+              saveVault();
+              render();
+            } else if (act === 'delete-school') {
+              const id = el.getAttribute('data-id');
+              ui.vault.schools = ui.vault.schools.filter(s => s.id !== id);
+              saveVault();
+              render();
+            } else if (act === 'edit-school') {
+              const id = el.getAttribute('data-id');
+              const sc = ui.vault.schools.find(s => s.id === id);
+              if (sc) {
+                const novo = prompt('Novo nome do colégio:', sc.name);
+                if (novo && novo.trim()) {
+                  const oldName = sc.name;
+                  sc.name = novo.trim();
+                  ui.vault.classes.forEach(c => { if (c.schoolId === id || c.school === oldName) c.school = sc.name; });
+                  saveVault();
+                  render();
+                }
+              }
+            } else if (act === 'delete-class') {
+              const id = el.getAttribute('data-id');
+              ui.vault.classes = ui.vault.classes.filter(c => c.id !== id);
+              saveVault();
+              render();
+            } else if (act === 'edit-class') {
+              const id = el.getAttribute('data-id');
+              const c = ui.vault.classes.find(x => x.id === id);
+              if (c) {
+                const novoNome = prompt('Nome da turma:', c.name);
+                if (novoNome && novoNome.trim()) c.name = novoNome.trim();
+                const novaMat = prompt('Matéria desta turma:', c.subject);
+                if (novaMat && novaMat.trim()) c.subject = novaMat.trim();
+                saveVault();
+                render();
+              }
+            } else if (act === 'delete-student') {
+              const cid = el.getAttribute('data-class-id');
+              const sid = el.getAttribute('data-student-id');
+              const c = ui.vault.classes.find(x => x.id === cid);
+              if (c) {
+                c.students = c.students.filter(s => s.id !== sid);
+                saveVault();
+                render();
+              }
+            } else if (act === 'edit-student') {
+              const cid = el.getAttribute('data-class-id');
+              const sid = el.getAttribute('data-student-id');
+              const c = ui.vault.classes.find(x => x.id === cid);
+              const st = c?.students.find(s => s.id === sid);
+              if (st) {
+                const novo = prompt('Nome do estudante:', st.name);
+                if (novo && novo.trim()) st.name = novo.trim();
+                saveVault();
+                render();
+              }
+            } else if (act === 'delete-custom-tab') {
+              const id = el.getAttribute('data-id');
+              ui.vault.customTabs = ui.vault.customTabs.filter(t => t.id !== id);
+              ui.activeTab = 'hoje';
+              saveVault();
+              render();
+            } else if (act === 'toggle-custom-item-status') {
+              const tid = el.getAttribute('data-tab-id');
+              const iid = el.getAttribute('data-item-id');
+              const tab = ui.vault.customTabs.find(t => t.id === tid);
+              const it = tab?.items.find(i => i.id === iid);
+              if (it) {
+                it.status = it.status === 'Atrasado' ? 'Concluído' : 'Atrasado';
+                saveVault();
+                render();
+              }
+            } else if (act === 'delete-custom-item') {
+              const tid = el.getAttribute('data-tab-id');
+              const iid = el.getAttribute('data-item-id');
+              const tab = ui.vault.customTabs.find(t => t.id === tid);
+              if (tab) {
+                tab.items = tab.items.filter(i => i.id !== iid);
+                saveVault();
+                render();
+              }
+            }
+          };
+        });
+
+        // Inputs de alteração contínua
+        const turmaSel = document.getElementById('turma-selector');
+        if (turmaSel) {
+          turmaSel.onchange = (e) => {
+            ui.selectedClassId = e.target.value;
+            render();
+          };
+        }
+
+        const attDateInp = document.getElementById('att-date-input');
+        if (attDateInp) {
+          attDateInp.onchange = (e) => {
+            ui.attendanceDate = e.target.value;
+            render();
+          };
+        }
+
+        document.querySelectorAll('[data-action="update-grade"]').forEach(inp => {
+          inp.onchange = (e) => {
+            const stId = inp.getAttribute('data-student-id');
+            const field = inp.getAttribute('data-field');
+            const cls = ui.vault.classes.find(c => c.id === ui.selectedClassId);
+            const st = cls?.students.find(s => s.id === stId);
+            if (st) {
+              const raw = e.target.value;
+              st[field] = raw === '' ? null : Math.min(10, Math.max(0, Number(raw)));
+              saveVault();
+              render();
+            }
+          };
+        });
+
+        // Campos de cabeçalho editável
+        document.querySelectorAll('[data-action="edit-header-field"]').forEach(inp => {
+          inp.oninput = (e) => {
+            const field = inp.getAttribute('data-field');
+            const targetObj = ui.headerEditorTarget === 'adapted' ? ui.vault.adaptedHeader : ui.vault.regularHeader;
+            targetObj[field] = e.target.value;
+            saveVault();
+            render();
+          };
+        });
+
+        // Controles de avaliação
+        const examClsSel = document.getElementById('exam-class-select');
+        if (examClsSel) {
+          examClsSel.onchange = (e) => {
+            ui.vault.currentExam.classId = e.target.value;
+            saveVault();
+            render();
+          };
+        }
+        const examTypeSel = document.getElementById('exam-type-select');
+        if (examTypeSel) {
+          examTypeSel.onchange = (e) => {
+            ui.vault.currentExam.instrumentType = e.target.value;
+            saveVault();
+            render();
+          };
+        }
+        const examTitleInp = document.getElementById('exam-title-input');
+        if (examTitleInp) {
+          examTitleInp.oninput = (e) => {
+            ui.vault.currentExam.title = e.target.value;
+            saveVault();
+          };
+        }
+
+        const examSrcFile = document.getElementById('exam-source-file');
+        if (examSrcFile) {
+          examSrcFile.onchange = (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (ev) => {
+              ui.sourceMaterialName = file.name;
+              ui.sourceMaterialText = String(ev.target.result || '');
+              render();
+              showToast(`Material "${file.name}" carregado!`);
+            };
+            reader.readAsText(file);
+          };
+        }
+
+        const manualQForm = document.getElementById('manual-question-form');
+        if (manualQForm) {
+          manualQForm.onsubmit = (e) => {
+            e.preventDefault();
+            const fd = new FormData(manualQForm);
+            ui.vault.currentExam.questions.push({
+              id: 'q-' + Date.now(),
+              statement: String(fd.get('statement')),
+              options: [String(fd.get('opt0')), String(fd.get('opt1')), String(fd.get('opt2')), String(fd.get('opt3'))],
+              correctIndex: Number(fd.get('correctIndex')),
+              explanation: 'Questão inserida manualmente pelo docente.'
+            });
+            saveVault();
+            showToast('Questão adicionada!');
+          };
+        }
+
+        // CRUD Escolas, Turmas e Alunos
+        const addSchoolForm = document.getElementById('add-school-form');
+        if (addSchoolForm) {
+          addSchoolForm.onsubmit = (e) => {
+            e.preventDefault();
+            const fd = new FormData(addSchoolForm);
+            const name = String(fd.get('schoolName') || '').trim();
+            if (!name) return;
+            ui.vault.schools.push({ id: 'sch-' + Date.now(), name });
+            saveVault();
+            showToast('Colégio adicionado!');
+          };
+        }
+
+        const addClassForm = document.getElementById('add-class-form');
+        if (addClassForm) {
+          addClassForm.onsubmit = (e) => {
+            e.preventDefault();
+            const fd = new FormData(addClassForm);
+            const name = String(fd.get('className') || '').trim();
+            const schoolId = String(fd.get('schoolId'));
+            const subject = String(fd.get('subject'));
+            const sc = ui.vault.schools.find(s => s.id === schoolId);
+            const colors = ['#F5E6A8', '#D7EAD9', '#E3DFF5', '#FADBD8'];
+            const newCls = {
+              id: 'cls-' + Date.now(),
+              name,
+              schoolId,
+              school: sc?.name || 'Colégio',
+              subject,
+              color: colors[ui.vault.classes.length % colors.length],
+              students: [],
+              attendanceHistory: []
+            };
+            ui.vault.classes.push(newCls);
+            ui.selectedClassId = newCls.id;
+            saveVault();
+            showToast('Turma adicionada!');
+          };
+        }
+
+        const addStudentForm = document.getElementById('add-student-form');
+        if (addStudentForm) {
+          addStudentForm.onsubmit = (e) => {
+            e.preventDefault();
+            const fd = new FormData(addStudentForm);
+            const classId = String(fd.get('classId'));
+            const studentName = String(fd.get('studentName') || '').trim();
+            const pei = fd.getAll('pei').map(String);
+            const cls = ui.vault.classes.find(c => c.id === classId);
+            if (!cls || !studentName) return;
+            cls.students.push({
+              id: 'st-' + Date.now(),
+              num: cls.students.length + 1,
+              name: studentName,
+              b1: null, b2: null, b3: null, b4: null,
+              pei,
+              notes: []
+            });
+            ui.selectedClassId = classId;
+            saveVault();
+            showToast('Estudante cadastrado!');
+          };
+        }
+
+        // Pareceres
+        const parecerClsSel = document.getElementById('parecer-class-select');
+        if (parecerClsSel) {
+          parecerClsSel.onchange = (e) => {
+            ui.selectedClassId = e.target.value;
+            const c = ui.vault.classes.find(x => x.id === ui.selectedClassId);
+            ui.selectedParecerStudentId = c?.students[0]?.id || '';
+            ui.generatedParecer = '';
+            render();
+          };
+        }
+
+        const addNoteForm = document.getElementById('add-student-note-form');
+        if (addNoteForm) {
+          addNoteForm.onsubmit = (e) => {
+            e.preventDefault();
+            const fd = new FormData(addNoteForm);
+            const txt = String(fd.get('noteText') || '').trim();
+            const cls = ui.vault.classes.find(c => c.id === ui.selectedClassId) || ui.vault.classes[0];
+            const st = cls?.students.find(s => s.id === ui.selectedParecerStudentId) || cls?.students[0];
+            if (st && txt) {
+              st.notes = st.notes || [];
+              st.notes.push(txt);
+              saveVault();
+              showToast('Observação registrada!');
+            }
+          };
+        }
+
+        // Modais
+        const teacherForm = document.getElementById('teacher-profile-form');
+        if (teacherForm) {
+          teacherForm.onsubmit = (e) => {
+            e.preventDefault();
+            const fd = new FormData(teacherForm);
+            const oldSubjects = ui.vault.teacher.subjects || [];
+            const newSubjects = String(fd.get('subjects') || '').split(',').map(s => s.trim()).filter(Boolean);
+            ui.vault.teacher.title = String(fd.get('title'));
+            ui.vault.teacher.name = String(fd.get('name')).trim();
+            ui.vault.teacher.subjects = newSubjects.length ? newSubjects : ['Matemática'];
+            ui.vault.teacher.passingGrade = Number(fd.get('passingGrade')) || 6.0;
+            ui.vault.teacher.maxAbsencesDefault = Number(fd.get('maxAbsencesDefault')) || 20;
+
+            // Atualiza automaticamente a matéria nas turmas que usavam a matéria anterior
+            if (oldSubjects.length === 1 && ui.vault.teacher.subjects.length === 1) {
+              ui.vault.classes.forEach(c => { c.subject = ui.vault.teacher.subjects[0]; });
+            }
+            ui.modal = null;
+            saveVault();
+            showToast('Dados do professor atualizados!');
+          };
+        }
+
+        const createTabForm = document.getElementById('create-custom-tab-form');
+        if (createTabForm) {
+          createTabForm.onsubmit = (e) => {
+            e.preventDefault();
+            const fd = new FormData(createTabForm);
+            const title = String(fd.get('title') || '').trim();
+            const description = String(fd.get('description') || '').trim();
+            const id = 'tab-' + Date.now();
+            ui.vault.customTabs.push({ id, title, description, items: [] });
+            ui.activeTab = 'custom:' + id;
+            ui.modal = null;
+            saveVault();
+            showToast('Nova aba criada!');
+          };
+        }
+
+        const addSchedForm = document.getElementById('add-schedule-form');
+        if (addSchedForm) {
+          addSchedForm.onsubmit = (e) => {
+            e.preventDefault();
+            const fd = new FormData(addSchedForm);
+            const planTitle = String(fd.get('planTitle') || '').trim();
+            ui.vault.schedule.push({
+              id: 'sc-' + Date.now(),
+              day: String(fd.get('day')),
+              time: String(fd.get('time')),
+              classId: String(fd.get('classId')),
+              planTitle,
+              hasPlan: Boolean(planTitle)
+            });
+            ui.modal = null;
+            saveVault();
+            showToast('Horário adicionado à semana!');
+          };
+        }
+
+        const addCustomItemForm = document.getElementById('add-custom-item-form');
+        if (addCustomItemForm) {
+          addCustomItemForm.onsubmit = (e) => {
+            e.preventDefault();
+            const tid = addCustomItemForm.getAttribute('data-tab-id');
+            const fd = new FormData(addCustomItemForm);
+            const tab = ui.vault.customTabs.find(t => t.id === tid);
+            if (tab) {
+              tab.items.push({
+                id: 'it-' + Date.now(),
+                student: String(fd.get('student')),
+                item: String(fd.get('item')),
+                dueDate: String(fd.get('dueDate')),
+                status: 'No prazo'
+              });
+              saveVault();
+              render();
+            }
+          };
+        }
+      }
+
+      // =========================================================================
+      // INICIALIZAÇÃO DEFENSIVA
+      // =========================================================================
+      try {
+        loadInitialSession();
+        render();
+      } catch (fatalErr) {
+        console.error(fatalErr);
+        document.getElementById('app').innerHTML = `<div class="p-6 text-red-700 font-bold">Erro ao iniciar: ${escapeHtml(fatalErr.message)}</div>`;
+      }
+    })();
+  </script>
+</body>
+</html>
