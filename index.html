@@ -85,6 +85,12 @@
           .replace(/"/g, '&quot;')
           .replace(/'/g, '&#039;');
       }
+      function formatSupabaseError(err, fallback) {
+        if (!err) return fallback;
+        const msg = err.message || err.error_description || fallback;
+        const code = err.code ? ` [${err.code}]` : '';
+        return `${msg}${code}`;
+      }
 
       function createDefaultHeaders() {
         return {
@@ -136,10 +142,12 @@
           adaptedHeader: headers.adaptedHeader,
           currentExam: {
             classId: '',
+            studentId: '',
             instrumentType: 'Prova',
             title: '',
             questions: [],
-            adaptedQuestions: null
+            adaptedQuestions: null,
+            adaptedForStudentId: ''
           },
           customTabs: []
         };
@@ -153,21 +161,21 @@
         const mainSubj = subjects[0];
 
         const s1Students = [
-          { id: 'st-1', num: 1, name: 'Ana Beatriz Vargas', b1: 7.5, b2: 7.2, b3: null, b4: null, pei: [], notes: ['Participativa nas resoluções no quadro.', 'Ajudou os colegas na atividade em dupla.'] },
-          { id: 'st-2', num: 2, name: 'Antônio Castro', b1: 8.5, b2: 8.2, b3: null, b4: null, pei: [], notes: ['Excelente raciocínio lógico-matemático.'] },
-          { id: 'st-3', num: 3, name: 'Arthur Fernandes', b1: 5.0, b2: 5.5, b3: null, b4: null, pei: ['tdah'], notes: ['Melhora muito quando recebe comandos fracionados e senta próximo à lousa.'] },
-          { id: 'st-4', num: 4, name: 'Benício Mendes', b1: 4.5, b2: 5.0, b3: null, b4: null, pei: ['tdah', 'dislexia'], notes: ['Demonstra boa compreensão oral; precisa de leitura pausada nos enunciados extensos.'] },
-          { id: 'st-5', num: 5, name: 'Caio Silva', b1: 6.0, b2: 6.5, b3: null, b4: null, pei: [], notes: [] },
-          { id: 'st-6', num: 6, name: 'Esther Sales', b1: 5.5, b2: 6.3, b3: null, b4: null, pei: ['tea'], notes: ['Prefere roteiros previsíveis no início da aula; ótimo desempenho em exercícios estruturados.'] },
-          { id: 'st-7', num: 7, name: 'Fernanda Vieira', b1: 9.0, b2: 9.2, b3: null, b4: null, pei: [], notes: ['Monitora voluntária da turma.'] },
-          { id: 'st-8', num: 8, name: 'João Vitor Teixeira', b1: 6.5, b2: 7.0, b3: null, b4: null, pei: [], notes: [] }
+          { id: 'st-1', num: 1, name: 'Ana Beatriz Vargas', b1: 7.5, b2: 7.2, b3: null, b4: null, hasPei: false, pei: [], notes: ['Participativa nas resoluções no quadro.', 'Ajudou os colegas na atividade em dupla.'] },
+          { id: 'st-2', num: 2, name: 'Antônio Castro', b1: 8.5, b2: 8.2, b3: null, b4: null, hasPei: false, pei: [], notes: ['Excelente raciocínio lógico-matemático.'] },
+          { id: 'st-3', num: 3, name: 'Arthur Fernandes', b1: 5.0, b2: 5.5, b3: null, b4: null, hasPei: true, pei: ['tdah'], notes: ['Melhora muito quando recebe comandos fracionados e senta próximo à lousa.'] },
+          { id: 'st-4', num: 4, name: 'Benício Mendes', b1: 4.5, b2: 5.0, b3: null, b4: null, hasPei: true, pei: ['tdah', 'dislexia'], notes: ['Demonstra boa compreensão oral; precisa de leitura pausada nos enunciados extensos.'] },
+          { id: 'st-5', num: 5, name: 'Caio Silva', b1: 6.0, b2: 6.5, b3: null, b4: null, hasPei: false, pei: [], notes: [] },
+          { id: 'st-6', num: 6, name: 'Esther Sales', b1: 5.5, b2: 6.3, b3: null, b4: null, hasPei: true, pei: ['tea'], notes: ['Prefere roteiros previsíveis no início da aula; ótimo desempenho em exercícios estruturados.'] },
+          { id: 'st-7', num: 7, name: 'Fernanda Vieira', b1: 9.0, b2: 9.2, b3: null, b4: null, hasPei: false, pei: [], notes: ['Monitora voluntária da turma.'] },
+          { id: 'st-8', num: 8, name: 'João Vitor Teixeira', b1: 6.5, b2: 7.0, b3: null, b4: null, hasPei: false, pei: [], notes: [] }
         ];
 
         const s2Students = [
-          { id: 'st-21', num: 1, name: 'Isadora Lopes', b1: 8.0, b2: 7.8, b3: null, b4: null, pei: [], notes: [] },
-          { id: 'st-22', num: 2, name: 'Kaue Cardoso', b1: 4.0, b2: 4.8, b3: null, b4: null, pei: ['discalculia'], notes: ['Beneficia-se de tabelas de apoio e representação visual.'] },
-          { id: 'st-23', num: 3, name: 'Laura Fonseca', b1: 7.0, b2: 7.5, b3: null, b4: null, pei: [], notes: [] },
-          { id: 'st-24', num: 4, name: 'Rafael Teles', b1: 6.5, b2: 8.0, b3: null, b4: null, pei: [], notes: [] }
+          { id: 'st-21', num: 1, name: 'Isadora Lopes', b1: 8.0, b2: 7.8, b3: null, b4: null, hasPei: false, pei: [], notes: [] },
+          { id: 'st-22', num: 2, name: 'Kaue Cardoso', b1: 4.0, b2: 4.8, b3: null, b4: null, hasPei: true, pei: ['discalculia'], notes: ['Beneficia-se de tabelas de apoio e representação visual.'] },
+          { id: 'st-23', num: 3, name: 'Laura Fonseca', b1: 7.0, b2: 7.5, b3: null, b4: null, hasPei: false, pei: [], notes: [] },
+          { id: 'st-24', num: 4, name: 'Rafael Teles', b1: 6.5, b2: 8.0, b3: null, b4: null, hasPei: false, pei: [], notes: [] }
         ];
 
         const classes = [
@@ -204,8 +212,8 @@
             subject: subjects[1] || mainSubj,
             color: '#E3DFF5',
             students: [
-              { id: 'st-31', num: 1, name: 'Helena Rocha', b1: 8.5, b2: 8.0, b3: null, b4: null, pei: [], notes: [] },
-              { id: 'st-32', num: 2, name: 'Lucas Martins', b1: 6.0, b2: 6.2, b3: null, b4: null, pei: ['ansiedade'], notes: [] }
+              { id: 'st-31', num: 1, name: 'Helena Rocha', b1: 8.5, b2: 8.0, b3: null, b4: null, hasPei: false, pei: [], notes: [] },
+              { id: 'st-32', num: 2, name: 'Lucas Martins', b1: 6.0, b2: 6.2, b3: null, b4: null, hasPei: true, pei: ['ansiedade'], notes: [] }
             ],
             attendanceHistory: []
           }
@@ -243,6 +251,7 @@
           adaptedHeader: headers.adaptedHeader,
           currentExam: {
             classId: 'cls-7a',
+            studentId: 'st-3',
             instrumentType: 'Prova',
             title: 'Avaliação de Proporcionalidade',
             questions: [
@@ -273,7 +282,8 @@
                 explanation: '14/35 simplificando por 7 resulta em 2/5.'
               }
             ],
-            adaptedQuestions: null
+            adaptedQuestions: null,
+            adaptedForStudentId: ''
           },
           customTabs: [
             {
@@ -309,12 +319,16 @@
             ...c,
             schoolId: matchedSchool?.id || c.schoolId || '',
             school: matchedSchool?.name || c.school || 'Colégio',
-            students: Array.isArray(c.students) ? c.students.map((s, sIdx) => ({
-              ...s,
-              num: s.num || sIdx + 1,
-              pei: Array.isArray(s.pei) ? s.pei : [],
-              notes: Array.isArray(s.notes) ? s.notes : []
-            })) : [],
+            students: Array.isArray(c.students) ? c.students.map((s, sIdx) => {
+              const peiArr = Array.isArray(s.pei) ? s.pei : [];
+              return {
+                ...s,
+                num: s.num || sIdx + 1,
+                hasPei: typeof s.hasPei === 'boolean' ? s.hasPei : peiArr.length > 0,
+                pei: peiArr,
+                notes: Array.isArray(s.notes) ? s.notes : []
+              };
+            }) : [],
             attendanceHistory: Array.isArray(c.attendanceHistory) ? c.attendanceHistory : []
           };
         }) : [];
@@ -344,11 +358,50 @@
         cls.students.forEach((st, idx) => { st.num = idx + 1; });
       }
 
+      function adaptQuestionsForPei(questions, peiIds, studentName) {
+        const set = new Set(Array.isArray(peiIds) ? peiIds : []);
+        return (questions || []).map((q, idx) => {
+          let stmt = String(q.statement || '');
+          const steps = [];
+
+          if (set.has('tdah')) {
+            stmt = stmt
+              .replace(/Mantendo o mesmo preço por quilo,?/i, '<strong>Passo 1:</strong> Descubra o valor de 1 kg. <strong>Passo 2:</strong>')
+              .replace(/Em qual situação abaixo/i, '<strong>Marque apenas 1 alternativa:</strong> qual situação');
+            steps.push('Foco em 1 comando por vez.');
+          }
+          if (set.has('tea')) {
+            stmt = stmt
+              .replace(/Na feira,/i, 'De forma literal,')
+              .replace(/no dia a dia/i, 'em situações reais');
+            steps.push('Linguagem literal.');
+          }
+          if (set.has('dislexia')) {
+            stmt = stmt.replace(/,\s+/g, '. ');
+            steps.push('Frases curtas.');
+          }
+          if (set.has('discalculia')) {
+            steps.push('Use rascunho ou tabela de apoio.');
+          }
+          if (set.has('ansiedade')) {
+            steps.push('Sem pressa: faça no seu ritmo.');
+          }
+
+          const hint = steps.length ? ` <em>(${steps.join(' ')})</em>` : '';
+          return {
+            ...q,
+            statement: `${stmt}${hint}`,
+            adaptedMeta: studentName ? `Adaptada para ${studentName}` : 'Adaptada'
+          };
+        });
+      }
+
       const ui = {
         accountKey: null,
         userId: null,
         isDemoMode: false,
         showPassword: false,
+        newStudentHasPei: false,
         vault: null,
         cloudStatus: 'local',
         lastLocalUpdatedAt: null,
@@ -385,7 +438,7 @@
         ui._toastTimer = setTimeout(() => {
           ui.toast = null;
           render();
-        }, 3800);
+        }, 4800);
       }
 
       function getMetaKey(accountKey) { return META_PREFIX + accountKey; }
@@ -498,7 +551,7 @@
           }
         } catch (err) {
           ui.cloudStatus = 'offline';
-          showToast('Falha ao sincronizar com a nuvem. Alterações mantidas localmente.', true);
+          showToast('Erro ao sincronizar: ' + formatSupabaseError(err, 'verifique a política RLS no Supabase.'), true);
         }
         render();
       }
@@ -1279,16 +1332,21 @@
                       : classes.map(c => `<option value="${escapeHtml(c.id)}" ${c.id === activeCls?.id ? 'selected' : ''}>${escapeHtml(c.name)} — ${escapeHtml(c.school)}</option>`).join('')}
                   </select>
                   <input type="text" name="studentName" required placeholder="Nome completo do estudante" class="w-full px-3 py-1.5 rounded-xl border border-[#E5E2DC] bg-white text-xs" />
-                  <div>
-                    <p class="text-[10px] font-bold text-stone-500 mb-1">Condições PEI (marque uma ou mais se aplicável):</p>
-                    <div class="flex flex-wrap gap-1.5">
-                      ${PEI_CONDITIONS.map(p => `
-                        <label class="flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-stone-200 text-[11px] cursor-pointer">
-                          <input type="checkbox" name="pei" value="${p.id}" class="accent-[#1F4E3D]" />
-                          <span>${p.label}</span>
-                        </label>
-                      `).join('')}
-                    </div>
+                  <div class="pt-1">
+                    <label class="flex items-center gap-2 text-xs font-extrabold text-[#1F4E3D] cursor-pointer">
+                      <input type="checkbox" id="new-student-has-pei" name="hasPei" ${ui.newStudentHasPei ? 'checked' : ''} class="accent-[#1F4E3D]" />
+                      <span>Possui PEI (Plano Educacional Individualizado)?</span>
+                    </label>
+                    ${ui.newStudentHasPei ? `
+                      <div class="flex flex-wrap gap-1.5 mt-1.5">
+                        ${PEI_CONDITIONS.map(p => `
+                          <label class="flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-emerald-300 text-[11px] cursor-pointer">
+                            <input type="checkbox" name="pei" value="${p.id}" class="accent-[#1F4E3D]" />
+                            <span>${p.label}</span>
+                          </label>
+                        `).join('')}
+                      </div>
+                    ` : ''}
                   </div>
                   <button type="submit" ${classes.length === 0 ? 'disabled' : ''} class="w-full py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold disabled:opacity-50">+ Incluir Estudante</button>
                 </form>
@@ -1322,6 +1380,7 @@
                 <div class="space-y-2 max-h-[380px] overflow-y-auto pr-1">
                   ${!activeCls || activeCls.students.length === 0 ? `<p class="text-xs text-stone-400 py-3">Nenhum estudante cadastrado.</p>` : activeCls.students.map(st => {
                     const isChecked = validSelectedIds.includes(st.id);
+                    const hasPei = Boolean(st.hasPei || (st.pei && st.pei.length > 0));
                     return `
                       <div class="p-2.5 rounded-xl border ${isChecked ? 'border-[#1F4E3D] bg-emerald-50/40' : 'border-[#E5E2DC] bg-[#F8F7F4]'} flex items-center justify-between gap-2">
                         <div class="flex items-center gap-2 min-w-0">
@@ -1329,9 +1388,11 @@
                           <div class="min-w-0">
                             <p class="text-xs font-bold truncate">${st.num}. ${escapeHtml(st.name)}</p>
                             <div class="flex flex-wrap gap-1 mt-1">
-                              ${(st.pei || []).length === 0
-                                ? '<span class="text-[10px] text-stone-400">Sem especificidade PEI</span>'
-                                : (st.pei || []).map(pid => `<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 text-[10px] font-bold">${pid.toUpperCase()}</span>`).join('')}
+                              ${!hasPei
+                                ? '<span class="text-[10px] text-stone-400">Sem PEI</span>'
+                                : ((st.pei || []).length > 0
+                                    ? (st.pei || []).map(pid => `<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 text-[10px] font-bold">PEI • ${pid.toUpperCase()}</span>`).join('')
+                                    : '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 text-[10px] font-bold">PEI</span>')}
                             </div>
                           </div>
                         </div>
@@ -1353,6 +1414,9 @@
         const { teacher, classes, currentExam, regularHeader, adaptedHeader, schoolTemplates } = ui.vault;
         const targetCls = classes.find(c => c.id === currentExam.classId) || classes[0];
         const activeSubject = targetCls?.subject || teacher.subjects?.[0] || 'Disciplina';
+        const classStudents = targetCls?.students || [];
+        const selectedStudent = classStudents.find(s => s.id === currentExam.studentId) || classStudents[0] || null;
+        const adaptedForStudent = selectedStudent && currentExam.adaptedForStudentId === selectedStudent.id;
 
         const activeEditorHdr = ui.headerEditorTarget === 'adapted' ? adaptedHeader : regularHeader;
         const isSilenciosa = ui.examPreviewTab === 'silenciosa';
@@ -1383,7 +1447,7 @@
             <div class="no-print flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h1 class="text-2xl font-extrabold">Planos, Provas, Atividades e PEI</h1>
-                <p class="text-xs text-stone-500">Crie avaliações manuais ou por IA/arquivo, personalize cabeçalhos distintos e gere versões silenciosas.</p>
+                <p class="text-xs text-stone-500">Crie avaliações manuais ou por IA/arquivo, personalize cabeçalhos distintos e gere versões adaptadas por aluno.</p>
               </div>
             </div>
 
@@ -1404,6 +1468,19 @@
                       ${['Prova', 'Atividade', 'Questionário', 'Teste'].map(tp => `<option value="${tp}" ${currentExam.instrumentType === tp ? 'selected' : ''}>${tp}</option>`).join('')}
                     </select>
                   </div>
+                </div>
+
+                <div>
+                  <label class="block text-[10px] font-bold uppercase text-stone-500 mb-1">Aluno para Adaptação (PEI)</label>
+                  <select id="exam-student-select" class="w-full px-2.5 py-2 rounded-xl border border-[#E5E2DC] text-xs font-bold bg-[#F8F7F4]">
+                    ${classStudents.length === 0
+                      ? `<option value="">Sem alunos na turma</option>`
+                      : classStudents.map(s => {
+                          const hasPei = Boolean(s.hasPei || (s.pei && s.pei.length > 0));
+                          const peiTxt = hasPei ? `PEI: ${(s.pei || []).map(x => x.toUpperCase()).join(', ') || 'Sim'}` : 'Sem PEI';
+                          return `<option value="${escapeHtml(s.id)}" ${s.id === selectedStudent?.id ? 'selected' : ''}>${s.num}. ${escapeHtml(s.name)} (${peiTxt})</option>`;
+                        }).join('')}
+                  </select>
                 </div>
 
                 <div>
@@ -1461,8 +1538,9 @@
 
                 ${ui.planSubTab === 'pei' ? `
                   <div class="space-y-3">
-                    <div class="p-2.5 rounded-xl bg-[#FDF8E4] border border-[#F0DC82] text-[11px] text-amber-950">
-                      <strong>Adaptação Silenciosa:</strong> A folha adaptada mantém exatamente a mesma estética visual da prova regular, sem nenhum rótulo ou código que exponha o aluno.
+                    <div class="p-2.5 rounded-xl bg-[#FDF8E4] border border-[#F0DC82] text-[11px] text-amber-950 space-y-1">
+                      <p><strong>Adaptação Silenciosa por Aluno:</strong> A folha adaptada mantém a mesma estética da prova regular, sem expor o aluno.</p>
+                      ${selectedStudent ? `<p>Aluno selecionado: <strong>${escapeHtml(selectedStudent.name)}</strong> (${(selectedStudent.hasPei || (selectedStudent.pei || []).length) ? 'PEI ativo' : 'Sem PEI marcado'})</p>` : ''}
                     </div>
                     <div class="space-y-1.5">
                       ${PEI_CONDITIONS.map(p => {
@@ -1479,7 +1557,7 @@
                       }).join('')}
                     </div>
                     <button type="button" data-action="generate-silent-pei" class="w-full py-2.5 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold hover:bg-[#173b2e]">
-                      🤝 Gerar Versão Silenciosa Combinada (${ui.selectedPeiIds.length})
+                      🤝 Gerar Versão Silenciosa do Aluno (${ui.selectedPeiIds.length})
                     </button>
                   </div>
                 ` : ''}
@@ -1544,7 +1622,7 @@
                     <button type="button" data-action="set-exam-preview" data-tab="padrao" class="px-3 py-1.5 rounded-lg text-xs font-bold ${ui.examPreviewTab === 'padrao' ? 'bg-white shadow-2xs' : 'text-stone-600'}">Versão Padrão</button>
                     <button type="button" data-action="set-exam-preview" data-tab="versao_b" class="px-3 py-1.5 rounded-lg text-xs font-bold ${ui.examPreviewTab === 'versao_b' ? 'bg-white shadow-2xs' : 'text-stone-600'}">Versão B</button>
                     ${currentExam.adaptedQuestions ? `
-                      <button type="button" data-action="set-exam-preview" data-tab="silenciosa" class="px-3 py-1.5 rounded-lg text-xs font-bold ${ui.examPreviewTab === 'silenciosa' ? 'bg-[#1F4E3D] text-white' : 'text-stone-700'}">Versão Silenciosa</button>
+                      <button type="button" data-action="set-exam-preview" data-tab="silenciosa" class="px-3 py-1.5 rounded-lg text-xs font-bold ${ui.examPreviewTab === 'silenciosa' ? 'bg-[#1F4E3D] text-white' : 'text-stone-700'}">Versão Silenciosa${adaptedForStudent ? ' (Aluno)' : ''}</button>
                     ` : ''}
                     <button type="button" data-action="set-exam-preview" data-tab="gabarito" class="px-3 py-1.5 rounded-lg text-xs font-bold ${ui.examPreviewTab === 'gabarito' ? 'bg-white shadow-2xs' : 'text-stone-600'}">Gabarito</button>
                   </div>
@@ -1775,6 +1853,36 @@
               </div>
             </div>
           `;
+        } else if (ui.modal.type === 'editStudentPei') {
+          const cls = classes.find(c => c.id === ui.modal.classId);
+          const st = cls?.students.find(s => s.id === ui.modal.studentId);
+          if (!cls || !st) return '';
+          const hasPei = Boolean(st.hasPei || (st.pei && st.pei.length > 0));
+          title = `Editar Estudante e PEI — ${cls.name}`;
+          body = `
+            <form id="edit-student-form" data-class-id="${escapeHtml(cls.id)}" data-student-id="${escapeHtml(st.id)}" class="space-y-3">
+              <div>
+                <label class="block text-[11px] font-bold text-stone-600 mb-1">Nome Completo</label>
+                <input type="text" name="studentName" required value="${escapeHtml(st.name)}" class="w-full px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs" />
+              </div>
+              <label class="flex items-center gap-2 text-xs font-extrabold text-[#1F4E3D] cursor-pointer">
+                <input type="checkbox" id="edit-student-has-pei" name="hasPei" ${hasPei ? 'checked' : ''} class="accent-[#1F4E3D]" />
+                <span>Possui PEI (Plano Educacional Individualizado)?</span>
+              </label>
+              <div id="edit-student-pei-box" class="flex flex-wrap gap-1.5 ${hasPei ? '' : 'opacity-50'}">
+                ${PEI_CONDITIONS.map(p => `
+                  <label class="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#F8F7F4] border border-stone-200 text-[11px] cursor-pointer">
+                    <input type="checkbox" name="pei" value="${p.id}" ${(st.pei || []).includes(p.id) ? 'checked' : ''} class="accent-[#1F4E3D]" />
+                    <span>${p.label}</span>
+                  </label>
+                `).join('')}
+              </div>
+              <div class="flex justify-end gap-2 pt-2">
+                <button type="button" data-action="close-modal" class="px-4 py-2 rounded-xl border border-[#E5E2DC] text-xs font-bold">Cancelar</button>
+                <button type="submit" class="px-4 py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold">Salvar</button>
+              </div>
+            </form>
+          `;
         } else if (ui.modal.type === 'teacher') {
           title = 'Perfil e Dados do Professor';
           body = `
@@ -1894,7 +2002,7 @@
       function renderToast() {
         if (!ui.toast) return '';
         return `
-          <div class="fixed bottom-4 right-4 z-50 px-4 py-3 rounded-2xl shadow-lg text-xs font-bold text-white ${ui.toast.isError ? 'bg-red-600' : 'bg-[#1F4E3D]'}">
+          <div class="fixed bottom-4 right-4 z-50 px-4 py-3 rounded-2xl shadow-lg text-xs font-bold text-white max-w-sm ${ui.toast.isError ? 'bg-red-600' : 'bg-[#1F4E3D]'}">
             ${escapeHtml(ui.toast.msg)}
           </div>
         `;
@@ -1972,7 +2080,7 @@
                 showToast('Sessão iniciada e sincronizada com a nuvem!');
               }
             } catch (err) {
-              showToast(err?.message || 'Falha na autenticação.', true);
+              showToast(formatSupabaseError(err, 'Falha na autenticação.'), true);
             } finally {
               ui.isBusy = false;
               render();
@@ -2002,6 +2110,22 @@
               }
             };
             reader.readAsText(file);
+          };
+        }
+
+        const newStudentHasPeiCb = document.getElementById('new-student-has-pei');
+        if (newStudentHasPeiCb) {
+          newStudentHasPeiCb.onchange = (e) => {
+            ui.newStudentHasPei = e.target.checked;
+            render();
+          };
+        }
+
+        const editStudentHasPeiCb = document.getElementById('edit-student-has-pei');
+        if (editStudentHasPeiCb) {
+          editStudentHasPeiCb.onchange = (e) => {
+            const box = document.getElementById('edit-student-pei-box');
+            if (box) box.classList.toggle('opacity-50', !e.target.checked);
           };
         }
 
@@ -2041,12 +2165,16 @@
                 writeLocalMeta(ui.accountKey, { updatedAt: ui.conflictRemoteUpdatedAt, cloudUpdatedAt: ui.conflictRemoteUpdatedAt });
                 showToast('Versão da nuvem aplicada!');
               } else {
-                const pushedAt = await cloudPushVault(ui.userId, ui.vault).catch(() => null);
-                if (pushedAt) {
-                  ui.lastCloudUpdatedAt = pushedAt;
-                  ui.cloudStatus = 'synced';
-                  writeLocalMeta(ui.accountKey, { updatedAt: pushedAt, cloudUpdatedAt: pushedAt });
-                  showToast('Versão deste aparelho enviada para a nuvem!');
+                try {
+                  const pushedAt = await cloudPushVault(ui.userId, ui.vault);
+                  if (pushedAt) {
+                    ui.lastCloudUpdatedAt = pushedAt;
+                    ui.cloudStatus = 'synced';
+                    writeLocalMeta(ui.accountKey, { updatedAt: pushedAt, cloudUpdatedAt: pushedAt });
+                    showToast('Versão deste aparelho enviada para a nuvem!');
+                  }
+                } catch (err) {
+                  showToast('Erro ao enviar para a nuvem: ' + formatSupabaseError(err, 'permissão negada.'), true);
                 }
               }
               ui.conflictRemoteVault = null;
@@ -2073,11 +2201,16 @@
               clearTimeout(ui._cloudSaveTimer);
               ui.isBusy = true;
               render();
+              let cloudDeleteMsg = '';
               try {
                 if (window.supabaseClient && !ui.isDemoMode && ui.userId) {
                   const deleteCloud = confirm('Deseja também remover o cofre salvo na nuvem (Supabase)?');
                   if (deleteCloud) {
-                    await cloudDeleteVault(ui.userId);
+                    try {
+                      await cloudDeleteVault(ui.userId);
+                    } catch (cloudErr) {
+                      cloudDeleteMsg = ' (Nuvem: ' + formatSupabaseError(cloudErr, 'permissão negada') + ')';
+                    }
                   }
                   try { await window.supabaseClient.auth.signOut(); } catch (e) {}
                 }
@@ -2095,9 +2228,7 @@
                 ui.vault = null;
                 ui.modal = null;
                 ui.selectedStudentIds = [];
-                showToast('Perfil excluído.');
-              } catch (err) {
-                showToast(err?.message || 'Erro ao excluir o perfil.', true);
+                showToast('Perfil local removido.' + cloudDeleteMsg, Boolean(cloudDeleteMsg));
               } finally {
                 ui.isBusy = false;
                 render();
@@ -2246,20 +2377,22 @@
               else ui.selectedPeiIds.push(pid);
               render();
             } else if (act === 'generate-silent-pei') {
-              if (ui.selectedPeiIds.length === 0) {
-                showToast('Selecione pelo menos uma condição PEI.', true);
+              const targetCls = ui.vault.classes.find(c => c.id === ui.vault.currentExam.classId) || ui.vault.classes[0];
+              const st = targetCls?.students.find(s => s.id === ui.vault.currentExam.studentId) || targetCls?.students[0];
+              const peiToUse = (st && (st.hasPei || (st.pei || []).length > 0) && (st.pei || []).length > 0)
+                ? st.pei
+                : ui.selectedPeiIds;
+              if (!peiToUse || peiToUse.length === 0) {
+                showToast('Marque o PEI do aluno ou selecione ao menos uma condição PEI.', true);
                 return;
               }
-              const adapted = (ui.vault.currentExam.questions || []).map(q => ({
-                ...q,
-                statement: q.statement
-                  .replace('Mantendo o mesmo preço por quilo,', 'Passo 1: Descubra o valor de 1 kg. Passo 2:')
-                  .replace('Em qual situação abaixo', 'Leia com atenção e marque a opção em que')
-              }));
+              ui.selectedPeiIds = [...peiToUse];
+              const adapted = adaptQuestionsForPei(ui.vault.currentExam.questions || [], peiToUse, st?.name || '');
               ui.vault.currentExam.adaptedQuestions = adapted;
+              ui.vault.currentExam.adaptedForStudentId = st?.id || '';
               ui.examPreviewTab = 'silenciosa';
               saveVault();
-              showToast('Versão Silenciosa gerada sem rótulos identificadores!');
+              showToast(`Versão silenciosa gerada${st ? ' para ' + st.name : ''}!`);
             } else if (act === 'generate-ai-exam') {
               ui.isBusy = true;
               render();
@@ -2295,6 +2428,8 @@
                   explanation: 'Questão elaborada a partir do tema/material informado.'
                 });
               }
+              ui.vault.currentExam.adaptedQuestions = null;
+              ui.vault.currentExam.adaptedForStudentId = '';
               ui.isBusy = false;
               saveVault();
               showToast('Nova questão adicionada à avaliação!');
@@ -2386,12 +2521,12 @@
                 saveVault(); render();
               }
             } else if (act === 'edit-student') {
-              const c = ui.vault.classes.find(x => x.id === el.getAttribute('data-class-id'));
-              const st = c?.students.find(s => s.id === el.getAttribute('data-student-id'));
-              if (st) {
-                const novo = prompt('Nome do estudante:', st.name);
-                if (novo && novo.trim()) { st.name = novo.trim(); saveVault(); render(); }
-              }
+              ui.modal = {
+                type: 'editStudentPei',
+                classId: el.getAttribute('data-class-id'),
+                studentId: el.getAttribute('data-student-id')
+              };
+              render();
             } else if (act === 'delete-custom-tab') {
               ui.vault.customTabs = ui.vault.customTabs.filter(t => t.id !== el.getAttribute('data-id'));
               ui.activeTab = 'hoje';
@@ -2406,6 +2541,28 @@
             }
           };
         });
+
+        const editStudentForm = document.getElementById('edit-student-form');
+        if (editStudentForm) {
+          editStudentForm.onsubmit = (e) => {
+            e.preventDefault();
+            const fd = new FormData(editStudentForm);
+            const clsId = editStudentForm.getAttribute('data-class-id');
+            const stId = editStudentForm.getAttribute('data-student-id');
+            const cls = ui.vault.classes.find(c => c.id === clsId);
+            const st = cls?.students.find(s => s.id === stId);
+            if (!st) return;
+            const name = String(fd.get('studentName') || '').trim();
+            const hasPei = Boolean(fd.get('hasPei'));
+            const pei = hasPei ? fd.getAll('pei').map(String) : [];
+            if (name) st.name = name;
+            st.hasPei = hasPei;
+            st.pei = pei;
+            ui.modal = null;
+            saveVault();
+            showToast('Dados e PEI do estudante atualizados!');
+          };
+        }
 
         const transferSel = document.getElementById('transfer-target-class');
         if (transferSel) transferSel.onchange = (e) => { ui.transferTargetClassId = e.target.value; };
@@ -2450,13 +2607,36 @@
         });
 
         const examClsSel = document.getElementById('exam-class-select');
-        if (examClsSel) examClsSel.onchange = (e) => { ui.vault.currentExam.classId = e.target.value; saveVault(); render(); };
+        if (examClsSel) {
+          examClsSel.onchange = (e) => {
+            ui.vault.currentExam.classId = e.target.value;
+            const cls = ui.vault.classes.find(c => c.id === e.target.value);
+            ui.vault.currentExam.studentId = cls?.students[0]?.id || '';
+            ui.vault.currentExam.adaptedQuestions = null;
+            ui.vault.currentExam.adaptedForStudentId = '';
+            saveVault(); render();
+          };
+        }
+
+        const examStudentSel = document.getElementById('exam-student-select');
+        if (examStudentSel) {
+          examStudentSel.onchange = (e) => {
+            const stId = e.target.value;
+            ui.vault.currentExam.studentId = stId;
+            const cls = ui.vault.classes.find(c => c.id === ui.vault.currentExam.classId) || ui.vault.classes[0];
+            const st = cls?.students.find(s => s.id === stId);
+            if (st && (st.pei || []).length > 0) {
+              ui.selectedPeiIds = [...st.pei];
+            }
+            saveVault(); render();
+          };
+        }
 
         const examTypeSel = document.getElementById('exam-type-select');
         if (examTypeSel) examTypeSel.onchange = (e) => { ui.vault.currentExam.instrumentType = e.target.value; saveVault(); render(); };
 
         const examTitleInp = document.getElementById('exam-title-input');
-        if (examTitleInp) examTitleInp.oninput = (e) => { ui.vault.currentExam.title = e.target.value; saveVault(); };
+        if (examTitleInp) examTitleInp.oninput = (e) => { ui.vault.currentExam.title = e.target.value; };
 
         const examSrcFile = document.getElementById('exam-source-file');
         if (examSrcFile) {
@@ -2507,6 +2687,8 @@
               correctIndex: Number(fd.get('correctIndex')),
               explanation: 'Questão inserida manualmente pelo docente.'
             });
+            ui.vault.currentExam.adaptedQuestions = null;
+            ui.vault.currentExam.adaptedForStudentId = '';
             saveVault(); showToast('Questão adicionada!');
           };
         }
@@ -2548,14 +2730,17 @@
             const fd = new FormData(addStudentForm);
             const classId = String(fd.get('classId'));
             const studentName = String(fd.get('studentName') || '').trim();
-            const pei = fd.getAll('pei').map(String);
+            const hasPei = Boolean(fd.get('hasPei'));
+            const pei = hasPei ? fd.getAll('pei').map(String) : [];
             const cls = ui.vault.classes.find(c => c.id === classId);
             if (!cls || !studentName) return;
-            const newStudent = { id: 'st-' + Date.now(), num: cls.students.length + 1, name: studentName, b1: null, b2: null, b3: null, b4: null, pei, notes: [] };
+            const newStudent = { id: 'st-' + Date.now(), num: cls.students.length + 1, name: studentName, b1: null, b2: null, b3: null, b4: null, hasPei, pei, notes: [] };
             cls.students.push(newStudent);
             renumberStudents(cls);
             ui.selectedClassId = classId;
+            ui.newStudentHasPei = false;
             if (!ui.selectedParecerStudentId) ui.selectedParecerStudentId = newStudent.id;
+            if (!ui.vault.currentExam.studentId) ui.vault.currentExam.studentId = newStudent.id;
             saveVault(); showToast('Estudante cadastrado!');
           };
         }
@@ -2623,7 +2808,7 @@
                 if (error) throw error;
                 if (payload.email) emailNotice = ' Confirme o novo e-mail na caixa de entrada se exigido pelo Supabase.';
               } catch (err) {
-                showToast(err?.message || 'Dados salvos, mas houve aviso ao atualizar e-mail na conta.', true);
+                showToast(formatSupabaseError(err, 'Dados salvos, mas houve aviso ao atualizar e-mail na conta.'), true);
               } finally {
                 ui.isBusy = false;
               }
