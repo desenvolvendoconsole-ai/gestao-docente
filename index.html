@@ -24,11 +24,19 @@
         width: 100% !important;
       }
     }
-    /* Scrollbar discreta */
     ::-webkit-scrollbar { width: 6px; height: 6px; }
     ::-webkit-scrollbar-track { background: #F3F1EC; }
     ::-webkit-scrollbar-thumb { background: #D1CDC2; border-radius: 999px; }
   </style>
+<!-- Conexão Supabase (Gestão Docente) -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+  window.SUPABASE_URL = "https://jtujedzdugzniyyutgxe.supabase.co";
+  window.SUPABASE_KEY = "sb_publishable_W5iylCE9AN9coEvFdAHcJg_DLkDmuHC";
+  window.supabaseClient = (window.supabase && window.SUPABASE_URL && window.SUPABASE_KEY)
+    ? window.supabase.createClient(window.SUPABASE_URL, window.SUPABASE_KEY)
+    : null;
+</script>
 </head>
 <body class="min-h-screen antialiased selection:bg-[#1F4E3D] selection:text-white">
   <div id="app"></div>
@@ -37,12 +45,9 @@
     (function () {
       'use strict';
 
-      // =========================================================================
-      // CONSTANTES E CONFIGURAÇÕES GLOBAIS
-      // =========================================================================
-      const ACCOUNTS_KEY = 'gdi_accounts_v4';
       const ACTIVE_SESSION_KEY = 'gdi_active_session_v4';
       const VAULT_PREFIX = 'gdi_vault_v4_';
+      const META_PREFIX = 'gdi_meta_v4_';
       const DAYS_OF_WEEK = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
       const PEI_CONDITIONS = [
         { id: 'tdah', label: 'TDAH', desc: 'Enunciados objetivos, negrito em comandos-chave, 1 comando por etapa.' },
@@ -52,35 +57,17 @@
         { id: 'ansiedade', label: 'Ansiedade Escolar', desc: 'Tom acolhedor, progressão gradual de dificuldade sem sobrecarga.' }
       ];
 
-      // =========================================================================
-      // ESTADO EM MEMÓRIA E STORAGE SEGURO (LOCAL + SESSION PARA PC COMPARTILHADO)
-      // =========================================================================
       const memoryFallback = {};
 
       function safeGetItem(storage, key) {
-        try {
-          return storage.getItem(key);
-        } catch (e) {
-          return memoryFallback[key] || null;
-        }
+        try { return storage.getItem(key); } catch (e) { return memoryFallback[key] || null; }
       }
-
       function safeSetItem(storage, key, val) {
-        try {
-          storage.setItem(key, val);
-        } catch (e) {
-          memoryFallback[key] = val;
-        }
+        try { storage.setItem(key, val); } catch (e) { memoryFallback[key] = val; }
       }
-
       function safeRemoveItem(storage, key) {
-        try {
-          storage.removeItem(key);
-        } catch (e) {
-          delete memoryFallback[key];
-        }
+        try { storage.removeItem(key); } catch (e) { delete memoryFallback[key]; }
       }
-
       function simpleHash(str) {
         let h = 2166136261;
         for (let i = 0; i < str.length; i++) {
@@ -89,7 +76,6 @@
         }
         return (h >>> 0).toString(16);
       }
-
       function escapeHtml(str) {
         if (str === null || str === undefined) return '';
         return String(str)
@@ -164,20 +150,8 @@
             color: '#F5E6A8',
             students: s1Students,
             attendanceHistory: [
-              {
-                id: 'att-1',
-                date: '2026-05-14',
-                bimester: '2º bim.',
-                topic: 'Grandezas diretamente proporcionais',
-                records: { 'st-3': 'F', 'st-4': 'F' }
-              },
-              {
-                id: 'att-2',
-                date: '2026-05-18',
-                bimester: '2º bim.',
-                topic: 'Regra de três simples no cotidiano',
-                records: { 'st-4': 'FJ' }
-              }
+              { id: 'att-1', date: '2026-05-14', bimester: '2º bim.', topic: 'Grandezas diretamente proporcionais', records: { 'st-3': 'F', 'st-4': 'F' } },
+              { id: 'att-2', date: '2026-05-18', bimester: '2º bim.', topic: 'Regra de três simples no cotidiano', records: { 'st-4': 'FJ' } }
             ]
           },
           {
@@ -189,13 +163,7 @@
             color: '#D7EAD9',
             students: s2Students,
             attendanceHistory: [
-              {
-                id: 'att-3',
-                date: '2026-05-15',
-                bimester: '2º bim.',
-                topic: 'Introdução à Geometria Plana',
-                records: { 'st-22': 'F' }
-              }
+              { id: 'att-3', date: '2026-05-15', bimester: '2º bim.', topic: 'Introdução à Geometria Plana', records: { 'st-22': 'F' } }
             ]
           },
           {
@@ -216,15 +184,7 @@
         const headers = createDefaultHeaders();
 
         return {
-          teacher: {
-            title,
-            name,
-            email,
-            subjects,
-            registration: 'DOC-2026-084',
-            passingGrade: 6.0,
-            maxAbsencesDefault: 20
-          },
+          teacher: { title, name, email, subjects, registration: 'DOC-2026-084', passingGrade: 6.0, maxAbsencesDefault: 20 },
           schools: [
             { id: 'sch-1', name: 'Colégio Horizonte', city: 'Turno Matutino' },
             { id: 'sch-2', name: 'E. E. Lúcia Campos', city: 'Turno Vespertino' }
@@ -299,31 +259,36 @@
         };
       }
 
-      // =========================================================================
-      // ESTADO GLOBAL DA INTERFACE
-      // =========================================================================
       const ui = {
         accountKey: null,
+        userId: null,
+        isDemoMode: false,
         isSharedComputer: false,
         vault: null,
-        authMode: 'login', // 'login' | 'register'
-        activeTab: 'hoje', // 'hoje' | 'semana' | 'turmas' | 'escolas' | 'planos' | 'pareceres' | 'custom:<id>'
+        cloudStatus: 'local', // 'local' | 'syncing' | 'synced' | 'offline' | 'conflict'
+        lastLocalUpdatedAt: null,
+        lastCloudUpdatedAt: null,
+        conflictRemoteVault: null,
+        conflictRemoteUpdatedAt: null,
+        authMode: 'login',
+        activeTab: 'hoje',
         selectedClassId: 'cls-7a',
-        turmasSubTab: 'chamada', // 'chamada' | 'notas' | 'omr'
+        turmasSubTab: 'chamada',
         attendanceDate: new Date().toISOString().slice(0, 10),
         attendanceBimester: '2º bim.',
         attendanceTopic: '',
-        planSubTab: 'ia', // 'ia' | 'manual' | 'pei' | 'cabecalhos' | 'modelo_escola'
-        headerEditorTarget: 'regular', // 'regular' | 'adapted'
-        examPreviewTab: 'padrao', // 'padrao' | 'versao_b' | 'silenciosa' | 'gabarito'
+        planSubTab: 'ia',
+        headerEditorTarget: 'regular',
+        examPreviewTab: 'padrao',
         selectedPeiIds: ['tdah'],
         sourceMaterialName: '',
         sourceMaterialText: '',
         selectedParecerStudentId: 'st-4',
         generatedParecer: '',
-        modal: null, // { type: 'teacher' | 'copyGrades' | 'createTab' | 'addSchedule', payload?: any }
+        modal: null,
         toast: null,
-        isBusy: false
+        isBusy: false,
+        _cloudSaveTimer: null
       };
 
       function showToast(msg, isError = false) {
@@ -336,23 +301,208 @@
         }, 3400);
       }
 
-      function saveVault() {
-        if (!ui.accountKey || !ui.vault) return;
-        const storage = ui.isSharedComputer ? sessionStorage : localStorage;
-        safeSetItem(storage, VAULT_PREFIX + ui.accountKey, JSON.stringify(ui.vault));
+      function getMetaKey(accountKey) {
+        return META_PREFIX + accountKey;
       }
 
-      function loadInitialSession() {
+      function readLocalMeta(accountKey) {
+        const raw = safeGetItem(sessionStorage, getMetaKey(accountKey)) || safeGetItem(localStorage, getMetaKey(accountKey));
+        if (!raw) return { updatedAt: null };
+        try { return JSON.parse(raw); } catch (e) { return { updatedAt: null }; }
+      }
+
+      function writeLocalMeta(accountKey, meta, shared) {
+        const storage = shared ? sessionStorage : localStorage;
+        safeSetItem(storage, getMetaKey(accountKey), JSON.stringify(meta));
+      }
+
+      async function cloudLoadVaultWithMeta(userId) {
+        const sb = window.supabaseClient;
+        if (!sb || !userId) return null;
+        const { data, error } = await sb
+          .from('teacher_vaults')
+          .select('data, updated_at')
+          .eq('user_id', userId)
+          .maybeSingle();
+        if (error) throw error;
+        return data || null;
+      }
+
+      async function cloudPushVault(userId, vaultObj) {
+        const sb = window.supabaseClient;
+        if (!sb || !userId || ui.isDemoMode) return null;
+        const nowIso = new Date().toISOString();
+        const { error } = await sb
+          .from('teacher_vaults')
+          .upsert({ user_id: userId, data: vaultObj, updated_at: nowIso }, { onConflict: 'user_id' });
+        if (error) throw error;
+        return nowIso;
+      }
+
+      function saveVault(options = {}) {
+        if (!ui.accountKey || !ui.vault) return;
+        const nowIso = new Date().toISOString();
+        ui.lastLocalUpdatedAt = nowIso;
+        const storage = ui.isSharedComputer ? sessionStorage : localStorage;
+        safeSetItem(storage, VAULT_PREFIX + ui.accountKey, JSON.stringify(ui.vault));
+        writeLocalMeta(ui.accountKey, { updatedAt: nowIso, cloudUpdatedAt: ui.lastCloudUpdatedAt }, ui.isSharedComputer);
+
+        if (ui.userId && !ui.isDemoMode && window.supabaseClient && !options.skipCloud) {
+          ui.cloudStatus = 'syncing';
+          clearTimeout(ui._cloudSaveTimer);
+          ui._cloudSaveTimer = setTimeout(async () => {
+            try {
+              const pushedAt = await cloudPushVault(ui.userId, ui.vault);
+              ui.lastCloudUpdatedAt = pushedAt;
+              ui.cloudStatus = 'synced';
+              writeLocalMeta(ui.accountKey, { updatedAt: nowIso, cloudUpdatedAt: pushedAt }, ui.isSharedComputer);
+              render();
+            } catch (err) {
+              ui.cloudStatus = 'offline';
+              render();
+            }
+          }, 900);
+        }
+      }
+
+      async function syncNow() {
+        if (!ui.userId || ui.isDemoMode || !window.supabaseClient) {
+          showToast('Modo local/demonstrativo ativo. Use Backup (.json) para exportar.');
+          return;
+        }
+        ui.cloudStatus = 'syncing';
+        render();
+        try {
+          const remote = await cloudLoadVaultWithMeta(ui.userId);
+          const localMeta = readLocalMeta(ui.accountKey);
+          const remoteTs = remote?.updated_at ? Date.parse(remote.updated_at) : 0;
+          const localTs = localMeta.updatedAt ? Date.parse(localMeta.updatedAt) : 0;
+          const knownCloudTs = localMeta.cloudUpdatedAt ? Date.parse(localMeta.cloudUpdatedAt) : 0;
+
+          if (remote && remote.data && remoteTs > knownCloudTs && localTs > knownCloudTs) {
+            ui.conflictRemoteVault = remote.data;
+            ui.conflictRemoteUpdatedAt = remote.updated_at;
+            ui.cloudStatus = 'conflict';
+            ui.modal = { type: 'syncConflict' };
+            render();
+            return;
+          }
+
+          if (remote && remote.data && remoteTs > localTs) {
+            ui.vault = remote.data;
+            ui.lastCloudUpdatedAt = remote.updated_at;
+            ui.cloudStatus = 'synced';
+            const storage = ui.isSharedComputer ? sessionStorage : localStorage;
+            safeSetItem(storage, VAULT_PREFIX + ui.accountKey, JSON.stringify(ui.vault));
+            writeLocalMeta(ui.accountKey, { updatedAt: remote.updated_at, cloudUpdatedAt: remote.updated_at }, ui.isSharedComputer);
+            ui.selectedClassId = ui.vault.classes[0]?.id || '';
+            ui.selectedParecerStudentId = ui.vault.classes[0]?.students[0]?.id || '';
+            showToast('Dados atualizados da nuvem!');
+          } else {
+            const pushedAt = await cloudPushVault(ui.userId, ui.vault);
+            ui.lastCloudUpdatedAt = pushedAt;
+            ui.cloudStatus = 'synced';
+            writeLocalMeta(ui.accountKey, { updatedAt: ui.lastLocalUpdatedAt || pushedAt, cloudUpdatedAt: pushedAt }, ui.isSharedComputer);
+            showToast('Cofre sincronizado com o Supabase!');
+          }
+        } catch (err) {
+          ui.cloudStatus = 'offline';
+          showToast('Falha ao sincronizar com a nuvem. Alterações mantidas localmente.', true);
+        }
+        render();
+      }
+
+      async function hydrateFromSupabaseUser(user, shared) {
+        const accKey = simpleHash(user.id);
+        ui.accountKey = accKey;
+        ui.userId = user.id;
+        ui.isDemoMode = false;
+        ui.isSharedComputer = !!shared;
+
+        const storage = shared ? sessionStorage : localStorage;
+        const localRaw = safeGetItem(storage, VAULT_PREFIX + accKey) || safeGetItem(localStorage, VAULT_PREFIX + accKey);
+        const localMeta = readLocalMeta(accKey);
+
+        safeSetItem(storage, ACTIVE_SESSION_KEY, JSON.stringify({ accountKey: accKey, userId: user.id, shared: !!shared }));
+
+        let remote = null;
+        try {
+          remote = await cloudLoadVaultWithMeta(user.id);
+        } catch (e) {
+          ui.cloudStatus = 'offline';
+        }
+
+        if (remote && remote.data) {
+          const remoteTs = remote.updated_at ? Date.parse(remote.updated_at) : 0;
+          const localTs = localMeta.updatedAt ? Date.parse(localMeta.updatedAt) : 0;
+          const knownCloudTs = localMeta.cloudUpdatedAt ? Date.parse(localMeta.cloudUpdatedAt) : 0;
+
+          if (localRaw && remoteTs > knownCloudTs && localTs > knownCloudTs) {
+            ui.vault = JSON.parse(localRaw);
+            ui.conflictRemoteVault = remote.data;
+            ui.conflictRemoteUpdatedAt = remote.updated_at;
+            ui.cloudStatus = 'conflict';
+            ui.modal = { type: 'syncConflict' };
+          } else if (!localRaw || remoteTs >= localTs) {
+            ui.vault = remote.data;
+            ui.lastCloudUpdatedAt = remote.updated_at;
+            ui.cloudStatus = 'synced';
+            safeSetItem(storage, VAULT_PREFIX + accKey, JSON.stringify(ui.vault));
+            writeLocalMeta(accKey, { updatedAt: remote.updated_at, cloudUpdatedAt: remote.updated_at }, !!shared);
+          } else {
+            ui.vault = JSON.parse(localRaw);
+            ui.cloudStatus = 'syncing';
+            const pushedAt = await cloudPushVault(user.id, ui.vault).catch(() => null);
+            if (pushedAt) {
+              ui.lastCloudUpdatedAt = pushedAt;
+              ui.cloudStatus = 'synced';
+            }
+          }
+        } else {
+          const baseVault = localRaw
+            ? JSON.parse(localRaw)
+            : createDemoVault({
+                name: user.user_metadata?.full_name || user.email?.split('@')[0] || 'Professor(a)',
+                title: user.user_metadata?.title || 'Prof.',
+                email: user.email || '',
+                subjects: user.user_metadata?.subjects || ['Matemática']
+              });
+          ui.vault = baseVault;
+          try {
+            const pushedAt = await cloudPushVault(user.id, ui.vault);
+            ui.lastCloudUpdatedAt = pushedAt;
+            ui.cloudStatus = 'synced';
+          } catch (e) {
+            ui.cloudStatus = 'offline';
+          }
+          safeSetItem(storage, VAULT_PREFIX + accKey, JSON.stringify(ui.vault));
+        }
+
+        ui.selectedClassId = ui.vault.classes[0]?.id || '';
+        ui.selectedParecerStudentId = ui.vault.classes[0]?.students[0]?.id || '';
+      }
+
+      async function loadInitialSession() {
         try {
           const sessRaw = safeGetItem(sessionStorage, ACTIVE_SESSION_KEY) || safeGetItem(localStorage, ACTIVE_SESSION_KEY);
-          if (sessRaw) {
-            const sess = JSON.parse(sessRaw);
-            const storage = sess.shared ? sessionStorage : localStorage;
-            const vRaw = safeGetItem(storage, VAULT_PREFIX + sess.accountKey);
+          const sess = sessRaw ? JSON.parse(sessRaw) : null;
+
+          if (window.supabaseClient) {
+            const { data } = await window.supabaseClient.auth.getSession();
+            if (data?.session?.user) {
+              await hydrateFromSupabaseUser(data.session.user, sess?.shared || false);
+              return;
+            }
+          }
+
+          if (sess && sess.accountKey === 'demo_renata') {
+            const vRaw = safeGetItem(localStorage, VAULT_PREFIX + sess.accountKey);
             if (vRaw) {
               ui.accountKey = sess.accountKey;
-              ui.isSharedComputer = !!sess.shared;
+              ui.isDemoMode = true;
+              ui.isSharedComputer = false;
               ui.vault = JSON.parse(vRaw);
+              ui.cloudStatus = 'local';
               ui.selectedClassId = ui.vault.classes[0]?.id || '';
               ui.selectedParecerStudentId = ui.vault.classes[0]?.students[0]?.id || '';
             }
@@ -362,9 +512,6 @@
         }
       }
 
-      // =========================================================================
-      // CÁLCULOS PEDAGÓGICOS (MÉDIAS, FALTAS POR BIMESTRE, ESTATÍSTICAS)
-      // =========================================================================
       function getStudentBimesterAbsences(cls, studentId) {
         const counts = { '1º bim.': 0, '2º bim.': 0, '3º bim.': 0, '4º bim.': 0, total: 0 };
         (cls.attendanceHistory || []).forEach(entry => {
@@ -401,9 +548,6 @@
         return String(val).replace('.', ',');
       }
 
-      // =========================================================================
-      // INTEGRAÇÃO COM IA GEMINI (COM FALLBACK INTELIGENTE LOCAL OFFLINE)
-      // =========================================================================
       async function callGeminiText(promptText) {
         const apiKey = '';
         const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
@@ -411,9 +555,7 @@
           const res = await fetch(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: promptText }] }]
-            })
+            body: JSON.stringify({ contents: [{ parts: [{ text: promptText }] }] })
           });
           if (!res.ok) throw new Error('API indisponível');
           const data = await res.json();
@@ -425,21 +567,16 @@
         }
       }
 
-      // =========================================================================
-      // COMPONENTES DE RENDERIZAÇÃO
-      // =========================================================================
       function renderAuthScreen() {
         const isReg = ui.authMode === 'register';
         return `
           <div class="min-h-screen flex items-center justify-center p-4 bg-[#F8F7F4]">
             <div class="w-full max-w-md bg-white rounded-3xl border border-[#E5E2DC] p-7 shadow-sm space-y-6">
               <div class="flex items-center gap-3">
-                <div class="w-11 h-11 rounded-2xl bg-[#1F4E3D] text-[#F5E6A8] flex items-center justify-center font-extrabold text-lg">
-                  GD
-                </div>
+                <div class="w-11 h-11 rounded-2xl bg-[#1F4E3D] text-[#F5E6A8] flex items-center justify-center font-extrabold text-lg">GD</div>
                 <div>
                   <h1 class="text-lg font-extrabold text-[#1C1B18]">Gestão Docente Inteligente</h1>
-                  <p class="text-xs text-stone-500">Acesso individual protegido • Ambiente do Professor</p>
+                  <p class="text-xs text-stone-500">Acesso individual na nuvem • Supabase Auth</p>
                 </div>
               </div>
 
@@ -476,24 +613,24 @@
                 ` : ''}
 
                 <div>
-                  <label class="block text-[11px] font-bold text-stone-600 mb-1">E-mail ou Usuário Institucional</label>
-                  <input type="text" name="email" required placeholder="professor@escola.edu.br" class="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E2DC] text-xs" />
+                  <label class="block text-[11px] font-bold text-stone-600 mb-1">E-mail Institucional</label>
+                  <input type="email" name="email" required placeholder="professor@escola.edu.br" class="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E2DC] text-xs" />
                 </div>
 
                 <div>
                   <label class="block text-[11px] font-bold text-stone-600 mb-1">Senha Pessoal</label>
-                  <input type="password" name="password" required placeholder="••••••••" class="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E2DC] text-xs" />
+                  <input type="password" name="password" required minlength="6" placeholder="Mínimo 6 caracteres" class="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E2DC] text-xs" />
                 </div>
 
                 <label class="flex items-start gap-2.5 p-3 rounded-xl bg-[#FDF8E4] border border-[#F0DC82] cursor-pointer">
                   <input type="checkbox" name="sharedComputer" class="mt-0.5 accent-[#1F4E3D]" />
                   <span class="text-[11px] text-amber-950 leading-snug">
-                    <strong>Computador compartilhado da escola:</strong> não salvar minha conta neste navegador após fechar a aba.
+                    <strong>Computador compartilhado da escola:</strong> manter cache apenas nesta sessão e limpar ao sair.
                   </span>
                 </label>
 
-                <button type="submit" class="w-full py-3 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold hover:bg-[#173b2e] transition">
-                  ${isReg ? 'Criar Minha Área Individual' : 'Entrar no Meu Painel'}
+                <button type="submit" ${ui.isBusy ? 'disabled' : ''} class="w-full py-3 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold hover:bg-[#173b2e] transition">
+                  ${ui.isBusy ? '⏳ Conectando...' : (isReg ? 'Criar Minha Área na Nuvem' : 'Entrar no Meu Painel')}
                 </button>
               </form>
 
@@ -510,6 +647,14 @@
             </div>
           </div>
         `;
+      }
+
+      function renderCloudBadge() {
+        if (ui.isDemoMode) return '<span class="px-2 py-0.5 rounded-full bg-stone-100 text-stone-600 text-[10px] font-bold">Modo Demo Local</span>';
+        if (ui.cloudStatus === 'syncing') return '<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-bold">⏳ Sincronizando...</span>';
+        if (ui.cloudStatus === 'synced') return '<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 text-[10px] font-bold">☁️ Sincronizado</span>';
+        if (ui.cloudStatus === 'conflict') return '<span class="px-2 py-0.5 rounded-full bg-red-100 text-red-800 text-[10px] font-bold">⚠️ Conflito</span>';
+        return '<span class="px-2 py-0.5 rounded-full bg-stone-200 text-stone-700 text-[10px] font-bold">📴 Cache Local</span>';
       }
 
       function renderSidebar() {
@@ -535,20 +680,24 @@
         return `
           <aside class="no-print w-full lg:w-64 bg-[#F3F1EC] border-b lg:border-b-0 lg:border-r border-[#E5E2DC] p-4 flex flex-col justify-between shrink-0">
             <div class="space-y-4">
-              <!-- Cartão do Professor -->
               <div class="bg-white rounded-2xl border border-[#E5E2DC] p-3.5 shadow-2xs space-y-2.5">
                 <div class="flex items-start justify-between gap-2">
                   <div class="min-w-0">
-                    <p class="text-[10px] font-bold uppercase tracking-wider text-[#1F4E3D]">Área Individual</p>
-                    <h2 class="text-sm font-extrabold text-[#1C1B18] truncate">${escapeHtml(t.title)} ${escapeHtml(t.name)}</h2>
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <p class="text-[10px] font-bold uppercase tracking-wider text-[#1F4E3D]">Área Individual</p>
+                      ${renderCloudBadge()}
+                    </div>
+                    <h2 class="text-sm font-extrabold text-[#1C1B18] truncate mt-0.5">${escapeHtml(t.title)} ${escapeHtml(t.name)}</h2>
                     <p class="text-[11px] text-stone-500 truncate">${escapeHtml((t.subjects || []).join(' • '))}</p>
                   </div>
                   <button type="button" data-action="open-modal" data-modal="teacher" title="Editar dados do professor"
-                    class="p-1.5 rounded-lg bg-[#F8F7F4] hover:bg-[#EAE6DC] text-stone-700 text-xs">
-                    ⚙️
-                  </button>
+                    class="p-1.5 rounded-lg bg-[#F8F7F4] hover:bg-[#EAE6DC] text-stone-700 text-xs">⚙️</button>
                 </div>
                 <div class="flex items-center gap-1.5 pt-1 border-t border-stone-100">
+                  <button type="button" data-action="sync-now"
+                    class="flex-1 py-1.5 px-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-[11px] font-bold text-[#1F4E3D]">
+                    🔄 Sync
+                  </button>
                   <button type="button" data-action="export-backup"
                     class="flex-1 py-1.5 px-2 rounded-lg bg-[#F8F7F4] hover:bg-[#EAE6DC] text-[11px] font-bold text-stone-700">
                     💾 Backup
@@ -560,7 +709,6 @@
                 </div>
               </div>
 
-              <!-- Navegação Principal -->
               <nav class="space-y-1">
                 ${navItems.map(item => `
                   <button type="button" data-action="nav" data-tab="${item.id}"
@@ -573,7 +721,6 @@
                 `).join('')}
               </nav>
 
-              <!-- Abas Criadas -->
               <div class="pt-2 border-t border-[#E5E2DC] space-y-1">
                 <p class="px-2 text-[10px] font-bold uppercase tracking-wider text-stone-400">Abas Personalizadas</p>
                 ${customTabsHtml}
@@ -585,22 +732,18 @@
             </div>
 
             <div class="hidden lg:block pt-4 text-[11px] text-stone-400 px-2">
-              ${ui.isSharedComputer ? '⚠️ Modo computador compartilhado ativo' : '✅ Dados salvos localmente neste navegador'}
+              ${ui.isSharedComputer ? '⚠️ Modo computador compartilhado ativo' : (ui.isDemoMode ? 'ℹ️ Modo demonstrativo local' : '☁️ Sincronizado via Supabase')}
             </div>
           </aside>
         `;
       }
 
-      // =========================================================================
-      // ABA 1: HOJE (DASHBOARD)
-      // =========================================================================
       function renderHojeView() {
         const { teacher, classes, schedule, pendingItems } = ui.vault;
         const firstCls = classes[0];
         const nextSched = schedule[0];
         const nextCls = classes.find(c => c.id === nextSched?.classId) || firstCls;
 
-        // Alunos próximos ao limite de faltas (>= 50% do limite)
         const atRiskStudents = [];
         classes.forEach(cls => {
           cls.students.forEach(st => {
@@ -619,16 +762,11 @@
                 <p class="text-xs text-stone-500 mt-0.5">${classes.length} turma(s) ativa(s) • ${ui.vault.schools.length} escola(s) vinculada(s)</p>
               </div>
               <div class="flex flex-wrap gap-2">
-                <button type="button" data-action="nav" data-tab="planos" class="px-3.5 py-2 rounded-xl bg-white border border-[#E5E2DC] hover:border-[#1F4E3D] text-xs font-bold">
-                  📝 Criar Avaliação / Plano
-                </button>
-                <button type="button" data-action="nav" data-tab="turmas" class="px-3.5 py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold hover:bg-[#173b2e]">
-                  ✅ Fazer Chamada
-                </button>
+                <button type="button" data-action="nav" data-tab="planos" class="px-3.5 py-2 rounded-xl bg-white border border-[#E5E2DC] hover:border-[#1F4E3D] text-xs font-bold">📝 Criar Avaliação / Plano</button>
+                <button type="button" data-action="nav" data-tab="turmas" class="px-3.5 py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold hover:bg-[#173b2e]">✅ Fazer Chamada</button>
               </div>
             </div>
 
-            <!-- Cartão Destaque Verde Musgo -->
             ${nextCls ? `
               <div class="bg-[#1F4E3D] text-white rounded-3xl p-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div class="space-y-1.5">
@@ -642,18 +780,13 @@
                 </div>
                 <div class="flex flex-wrap gap-2 shrink-0">
                   <button type="button" data-action="select-class-and-go" data-class-id="${escapeHtml(nextCls.id)}" data-subtab="chamada"
-                    class="px-4 py-2.5 rounded-xl bg-[#F5E6A8] text-[#1C1B18] text-xs font-extrabold hover:brightness-95">
-                    Fazer a chamada
-                  </button>
+                    class="px-4 py-2.5 rounded-xl bg-[#F5E6A8] text-[#1C1B18] text-xs font-extrabold hover:brightness-95">Fazer a chamada</button>
                   <button type="button" data-action="nav" data-tab="planos"
-                    class="px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold">
-                    Abrir planos e provas
-                  </button>
+                    class="px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold">Abrir planos e provas</button>
                 </div>
               </div>
             ` : ''}
 
-            <!-- Alerta Amarelo Mostarda -->
             ${atRiskStudents.length > 0 ? `
               <div class="bg-[#F5E6A8] rounded-2xl p-4 border border-[#E5D38A] flex flex-wrap items-center justify-between gap-3">
                 <div>
@@ -662,14 +795,11 @@
                     ${atRiskStudents.map(x => `${escapeHtml(x.st.name)} (${escapeHtml(x.cls.name)} — ${escapeHtml(x.cls.school)}: ${x.abs.total} falta(s))`).join(' • ')}
                   </p>
                 </div>
-                <button type="button" data-action="nav" data-tab="pareceres" class="px-3 py-1.5 rounded-xl bg-[#1C1B18] text-white text-xs font-bold">
-                  Ver nos Pareceres
-                </button>
+                <button type="button" data-action="nav" data-tab="pareceres" class="px-3 py-1.5 rounded-xl bg-[#1C1B18] text-white text-xs font-bold">Ver nos Pareceres</button>
               </div>
             ` : ''}
 
             <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              <!-- Roteiro da Semana / Dia -->
               <div class="bg-white rounded-2xl border border-[#E5E2DC] p-5 space-y-3">
                 <div class="flex items-center justify-between">
                   <h3 class="text-sm font-extrabold">Horários Cadastrados</h3>
@@ -682,9 +812,7 @@
                       <div class="p-3 rounded-xl bg-[#F8F7F4] border border-[#E5E2DC] flex items-center justify-between gap-3">
                         <div class="min-w-0">
                           <div class="flex items-center gap-2">
-                            <span class="px-2 py-0.5 rounded-md text-[11px] font-extrabold" style="background:${c?.color || '#F5E6A8'}">
-                              ${escapeHtml(c?.name || 'Turma')}
-                            </span>
+                            <span class="px-2 py-0.5 rounded-md text-[11px] font-extrabold" style="background:${c?.color || '#F5E6A8'}">${escapeHtml(c?.name || 'Turma')}</span>
                             <span class="text-xs font-bold text-stone-700">${escapeHtml(sc.day)} • ${escapeHtml(sc.time)}</span>
                           </div>
                           <p class="text-xs text-stone-600 mt-1 truncate">${escapeHtml(c?.school || '')} • ${escapeHtml(c?.subject || '')}</p>
@@ -698,7 +826,6 @@
                 </div>
               </div>
 
-              <!-- Está Parado / Pendências -->
               <div class="bg-white rounded-2xl border border-[#E5E2DC] p-5 space-y-3">
                 <h3 class="text-sm font-extrabold">Está parado / Pendências</h3>
                 <div class="space-y-2">
@@ -711,9 +838,7 @@
                           <p class="text-[11px] text-stone-500">${escapeHtml(p.subtitle)}</p>
                         </div>
                         <button type="button" data-action="select-class-and-go" data-class-id="${escapeHtml(p.classId)}" data-subtab="${escapeHtml(p.subTab || 'chamada')}"
-                          class="px-3 py-1.5 rounded-xl bg-white border border-[#E5E2DC] hover:border-[#1F4E3D] text-xs font-bold shrink-0">
-                          ${escapeHtml(p.actionLabel)}
-                        </button>
+                          class="px-3 py-1.5 rounded-xl bg-white border border-[#E5E2DC] hover:border-[#1F4E3D] text-xs font-bold shrink-0">${escapeHtml(p.actionLabel)}</button>
                       </div>
                     `;
                   }).join('')}
@@ -724,9 +849,6 @@
         `;
       }
 
-      // =========================================================================
-      // ABA 2: SEMANA COMPLETA (DOMINGO A SÁBADO)
-      // =========================================================================
       function renderSemanaView() {
         const { classes, schedule } = ui.vault;
         return `
@@ -737,9 +859,7 @@
                 <p class="text-xs text-stone-500">Visualize todas as suas escolas e aulas. Cartões pontilhados indicam aulas ainda sem plano.</p>
               </div>
               <button type="button" data-action="open-modal" data-modal="addSchedule"
-                class="px-4 py-2.5 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold hover:bg-[#173b2e]">
-                ➕ Adicionar Horário na Semana
-              </button>
+                class="px-4 py-2.5 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold hover:bg-[#173b2e]">➕ Adicionar Horário na Semana</button>
             </div>
 
             <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-3">
@@ -777,9 +897,6 @@
         `;
       }
 
-      // =========================================================================
-      // ABA 3: TURMAS (CHAMADA POR DATA, NOTAS 4 BIMESTRES E OMR)
-      // =========================================================================
       function renderTurmasView() {
         const { classes, teacher } = ui.vault;
         const cls = classes.find(c => c.id === ui.selectedClassId) || classes[0];
@@ -795,7 +912,6 @@
 
         return `
           <div class="space-y-5">
-            <!-- Seletor de Turma + Colégio -->
             <div class="bg-white rounded-2xl border border-[#E5E2DC] p-4 flex flex-wrap items-center justify-between gap-3">
               <div class="flex flex-wrap items-center gap-3">
                 <div>
@@ -814,18 +930,9 @@
               </div>
 
               <div class="flex bg-[#F3F1EC] p-1 rounded-xl gap-1">
-                <button type="button" data-action="set-turmas-subtab" data-subtab="chamada"
-                  class="px-3 py-1.5 rounded-lg text-xs font-bold ${ui.turmasSubTab === 'chamada' ? 'bg-[#1F4E3D] text-white' : 'text-stone-700'}">
-                  Chamada por Data
-                </button>
-                <button type="button" data-action="set-turmas-subtab" data-subtab="notas"
-                  class="px-3 py-1.5 rounded-lg text-xs font-bold ${ui.turmasSubTab === 'notas' ? 'bg-[#1F4E3D] text-white' : 'text-stone-700'}">
-                  Notas (4 Bimestres)
-                </button>
-                <button type="button" data-action="set-turmas-subtab" data-subtab="omr"
-                  class="px-3 py-1.5 rounded-lg text-xs font-bold ${ui.turmasSubTab === 'omr' ? 'bg-[#1F4E3D] text-white' : 'text-stone-700'}">
-                  Correção Cartão (OMR)
-                </button>
+                <button type="button" data-action="set-turmas-subtab" data-subtab="chamada" class="px-3 py-1.5 rounded-lg text-xs font-bold ${ui.turmasSubTab === 'chamada' ? 'bg-[#1F4E3D] text-white' : 'text-stone-700'}">Chamada por Data</button>
+                <button type="button" data-action="set-turmas-subtab" data-subtab="notas" class="px-3 py-1.5 rounded-lg text-xs font-bold ${ui.turmasSubTab === 'notas' ? 'bg-[#1F4E3D] text-white' : 'text-stone-700'}">Notas (4 Bimestres)</button>
+                <button type="button" data-action="set-turmas-subtab" data-subtab="omr" class="px-3 py-1.5 rounded-lg text-xs font-bold ${ui.turmasSubTab === 'omr' ? 'bg-[#1F4E3D] text-white' : 'text-stone-700'}">Correção Cartão (OMR)</button>
               </div>
             </div>
 
@@ -852,11 +959,8 @@
                 </div>
 
                 <div class="flex flex-wrap items-center justify-between gap-2">
-                  <p class="text-xs text-stone-600">
-                    Todos iniciam como <strong>Presente (P)</strong>. Clique no botão ao lado do aluno para alternar entre <strong>P</strong>, <strong>Falta (F)</strong> e <strong>Falta Justificada (FJ)</strong>.
-                  </p>
-                  <button type="button" data-action="save-attendance"
-                    class="px-4 py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold hover:bg-[#173b2e]">
+                  <p class="text-xs text-stone-600">Todos iniciam como <strong>Presente (P)</strong>. Clique no botão ao lado do aluno para alternar entre <strong>P</strong>, <strong>Falta (F)</strong> e <strong>Falta Justificada (FJ)</strong>.</p>
+                  <button type="button" data-action="save-attendance" class="px-4 py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold hover:bg-[#173b2e]">
                     💾 Salvar Chamada de ${escapeHtml(ui.attendanceDate.split('-').reverse().join('/'))}
                   </button>
                 </div>
@@ -880,16 +984,12 @@
                           <p class="text-xs font-extrabold text-stone-900 truncate">${st.num}. ${escapeHtml(st.name)}</p>
                           <p class="text-[11px] text-stone-500">Faltas acumuladas: <strong>${absStats.total}</strong> (1ºB: ${absStats['1º bim.']} | 2ºB: ${absStats['2º bim.']} | 3ºB: ${absStats['3º bim.']} | 4ºB: ${absStats['4º bim.']})</p>
                         </div>
-                        <button type="button" data-action="toggle-attendance-status" data-student-id="${escapeHtml(st.id)}"
-                          class="px-3 py-1.5 rounded-xl text-xs font-extrabold transition shrink-0 ${badgeClass}">
-                          ${statusLabel}
-                        </button>
+                        <button type="button" data-action="toggle-attendance-status" data-student-id="${escapeHtml(st.id)}" class="px-3 py-1.5 rounded-xl text-xs font-extrabold transition shrink-0 ${badgeClass}">${statusLabel}</button>
                       </div>
                     `;
                   }).join('')}
                 </div>
 
-                <!-- Histórico de datas registradas -->
                 <div class="pt-3 border-t border-[#E5E2DC] space-y-2">
                   <p class="text-xs font-bold text-stone-700">Datas já registradas nesta turma (clique para revisar/editar):</p>
                   <div class="flex flex-wrap gap-2">
@@ -909,12 +1009,9 @@
                 <div class="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h3 class="text-sm font-extrabold">Planilha de Notas — 4 Bimestres</h3>
-                    <p class="text-xs text-stone-500">Média de aprovação configurada: <strong>${teacher.passingGrade.toFixed(1).replace('.', ',')}</strong>. Digite as notas e veja a média anual e meta automaticamente.</p>
+                    <p class="text-xs text-stone-500">Média de aprovação configurada: <strong>${teacher.passingGrade.toFixed(1).replace('.', ',')}</strong>.</p>
                   </div>
-                  <button type="button" data-action="open-modal" data-modal="copyGrades"
-                    class="px-3.5 py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold">
-                    📋 Copiar Notas p/ Diário
-                  </button>
+                  <button type="button" data-action="open-modal" data-modal="copyGrades" class="px-3.5 py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold">📋 Copiar Notas p/ Diário</button>
                 </div>
 
                 <div class="overflow-x-auto">
@@ -943,8 +1040,7 @@
                               <td class="py-2 px-2 text-center">
                                 <input type="number" step="0.1" min="0" max="10"
                                   data-action="update-grade" data-student-id="${escapeHtml(st.id)}" data-field="${field}"
-                                  value="${st[field] !== null && st[field] !== undefined ? st[field] : ''}"
-                                  placeholder="-"
+                                  value="${st[field] !== null && st[field] !== undefined ? st[field] : ''}" placeholder="-"
                                   class="w-16 px-2 py-1 text-center rounded-lg border border-[#E5E2DC] bg-white font-bold focus:border-[#1F4E3D] outline-none" />
                               </td>
                             `).join('')}
@@ -965,11 +1061,9 @@
 
             ${ui.turmasSubTab === 'omr' ? `
               <div class="bg-white rounded-2xl border border-[#E5E2DC] p-5 space-y-4">
-                <div class="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h3 class="text-sm font-extrabold">Leitura Rápida de Cartão-Resposta (OMR)</h3>
-                    <p class="text-xs text-stone-500">Selecione um estudante e marque as alternativas lidas para calcular a nota e lançar direto no 2º Bimestre.</p>
-                  </div>
+                <div>
+                  <h3 class="text-sm font-extrabold">Leitura Rápida de Cartão-Resposta (OMR)</h3>
+                  <p class="text-xs text-stone-500">Selecione um estudante e marque as alternativas lidas para calcular a nota e lançar direto no 2º Bimestre.</p>
                 </div>
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div class="p-4 rounded-xl bg-[#F8F7F4] border border-[#E5E2DC] space-y-3">
@@ -985,27 +1079,18 @@
                             ${['A', 'B', 'C', 'D'].map((opt, oIdx) => `
                               <label class="cursor-pointer">
                                 <input type="radio" name="omr-q-${idx}" value="${oIdx}" ${oIdx === q.correctIndex ? 'checked' : ''} class="sr-only peer" />
-                                <span class="w-7 h-7 rounded-full border border-stone-300 flex items-center justify-center text-xs font-bold peer-checked:bg-[#1F4E3D] peer-checked:text-white">
-                                  ${opt}
-                                </span>
+                                <span class="w-7 h-7 rounded-full border border-stone-300 flex items-center justify-center text-xs font-bold peer-checked:bg-[#1F4E3D] peer-checked:text-white">${opt}</span>
                               </label>
                             `).join('')}
                           </div>
                         </div>
                       `).join('')}
                     </div>
-                    <button type="button" data-action="apply-omr-grade"
-                      class="w-full py-2.5 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold hover:bg-[#173b2e]">
-                      ✅ Confirmar e Lançar Nota na Planilha
-                    </button>
+                    <button type="button" data-action="apply-omr-grade" class="w-full py-2.5 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold hover:bg-[#173b2e]">✅ Confirmar e Lançar Nota na Planilha</button>
                   </div>
                   <div class="p-4 rounded-xl bg-[#FDF8E4] border border-[#F0DC82] space-y-2">
                     <h4 class="text-xs font-extrabold text-amber-950">Como funciona na sala de aula</h4>
-                    <p class="text-xs text-amber-900 leading-relaxed">
-                      1. Imprima a prova na aba <strong>Planos, Provas e PEI</strong>.<br/>
-                      2. Confira as marcações dos estudantes ou envie a foto do gabarito.<br/>
-                      3. Ao confirmar, a nota proporcional (0 a 10) é calculada e lançada automaticamente na planilha da turma selecionada.
-                    </p>
+                    <p class="text-xs text-amber-900 leading-relaxed">1. Imprima a prova na aba <strong>Planos, Provas e PEI</strong>.<br/>2. Confira as marcações dos estudantes.<br/>3. Ao confirmar, a nota proporcional (0 a 10) é lançada automaticamente na planilha da turma selecionada.</p>
                   </div>
                 </div>
               </div>
@@ -1014,21 +1099,16 @@
         `;
       }
 
-      // =========================================================================
-      // ABA 4: ESCOLAS, TURMAS E ALUNOS (CRUD COMPLETO + MÚLTIPLAS PEIs)
-      // =========================================================================
       function renderEscolasTurmasView() {
         const { schools, classes, teacher } = ui.vault;
-
         return `
           <div class="space-y-6">
             <div>
               <h1 class="text-2xl font-extrabold">Escolas, Turmas e Estudantes</h1>
-              <p class="text-xs text-stone-500">Inclua, edite ou exclua colégios, turmas (vinculando a matéria correspondente) e perfis individuais de inclusão (PEI).</p>
+              <p class="text-xs text-stone-500">Inclua, edite ou exclua colégios, turmas e perfis individuais de inclusão (PEI).</p>
             </div>
 
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
-              <!-- Coluna 1: Colégios -->
               <div class="bg-white rounded-2xl border border-[#E5E2DC] p-4 space-y-3">
                 <h3 class="text-sm font-extrabold">1. Colégios / Escolas</h3>
                 <form id="add-school-form" class="flex gap-2">
@@ -1048,7 +1128,6 @@
                 </div>
               </div>
 
-              <!-- Coluna 2: Turmas -->
               <div class="bg-white rounded-2xl border border-[#E5E2DC] p-4 space-y-3">
                 <h3 class="text-sm font-extrabold">2. Turmas por Colégio</h3>
                 <form id="add-class-form" class="space-y-2 bg-[#F8F7F4] p-3 rounded-xl border border-[#E5E2DC]">
@@ -1078,7 +1157,6 @@
                 </div>
               </div>
 
-              <!-- Coluna 3: Estudantes e Condições PEI -->
               <div class="bg-white rounded-2xl border border-[#E5E2DC] p-4 space-y-3">
                 <h3 class="text-sm font-extrabold">3. Estudantes e Inclusão (PEI)</h3>
                 <form id="add-student-form" class="space-y-2 bg-[#F8F7F4] p-3 rounded-xl border border-[#E5E2DC]">
@@ -1127,9 +1205,6 @@
         `;
       }
 
-      // =========================================================================
-      // ABA 5: PLANOS, PROVAS, MODELO DA ESCOLA, PEI E CABEÇALHOS EDITÁVEIS
-      // =========================================================================
       function renderPlanosProvasView() {
         const { teacher, classes, currentExam, regularHeader, adaptedHeader, schoolTemplates } = ui.vault;
         const targetCls = classes.find(c => c.id === currentExam.classId) || classes[0];
@@ -1169,7 +1244,6 @@
             </div>
 
             <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
-              <!-- Painel Esquerdo de Configuração -->
               <div class="no-print lg:col-span-5 bg-white rounded-2xl border border-[#E5E2DC] p-4 space-y-4">
                 <div class="grid grid-cols-2 gap-2">
                   <div>
@@ -1191,7 +1265,6 @@
                   <input type="text" id="exam-title-input" value="${escapeHtml(currentExam.title)}" class="w-full px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs font-bold" />
                 </div>
 
-                <!-- Sub-abas de Criação -->
                 <div class="grid grid-cols-5 bg-[#F3F1EC] p-1 rounded-xl gap-1 text-[11px] font-bold">
                   ${[
                     { id: 'ia', label: 'IA/Arq.' },
@@ -1201,9 +1274,7 @@
                     { id: 'modelo_escola', label: 'Modelo' }
                   ].map(st => `
                     <button type="button" data-action="set-plan-subtab" data-subtab="${st.id}"
-                      class="py-1.5 px-1 rounded-lg transition ${ui.planSubTab === st.id ? 'bg-white text-[#1C1B18] shadow-2xs' : 'text-stone-600'}">
-                      ${st.label}
-                    </button>
+                      class="py-1.5 px-1 rounded-lg transition ${ui.planSubTab === st.id ? 'bg-white text-[#1C1B18] shadow-2xs' : 'text-stone-600'}">${st.label}</button>
                   `).join('')}
                 </div>
 
@@ -1215,8 +1286,7 @@
                       ${ui.sourceMaterialName ? `<p class="text-[11px] font-bold text-[#1F4E3D]">✓ Arquivo carregado: ${escapeHtml(ui.sourceMaterialName)}</p>` : ''}
                       <textarea id="exam-source-text" rows="3" placeholder="Ou cole aqui o texto/conteúdo de apoio para a IA criar as questões..." class="w-full p-2 rounded-lg border border-[#E5E2DC] text-xs">${escapeHtml(ui.sourceMaterialText)}</textarea>
                     </div>
-                    <button type="button" data-action="generate-ai-exam" ${ui.isBusy ? 'disabled' : ''}
-                      class="w-full py-2.5 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold hover:bg-[#173b2e]">
+                    <button type="button" data-action="generate-ai-exam" ${ui.isBusy ? 'disabled' : ''} class="w-full py-2.5 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold hover:bg-[#173b2e]">
                       ${ui.isBusy ? '⏳ Gerando questões...' : '✨ Gerar Questões com IA'}
                     </button>
                   </div>
@@ -1262,8 +1332,7 @@
                         `;
                       }).join('')}
                     </div>
-                    <button type="button" data-action="generate-silent-pei"
-                      class="w-full py-2.5 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold hover:bg-[#173b2e]">
+                    <button type="button" data-action="generate-silent-pei" class="w-full py-2.5 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold hover:bg-[#173b2e]">
                       🤝 Gerar Versão Silenciosa Combinada (${ui.selectedPeiIds.length})
                     </button>
                   </div>
@@ -1272,16 +1341,9 @@
                 ${ui.planSubTab === 'cabecalhos' ? `
                   <div class="space-y-3">
                     <div class="grid grid-cols-2 bg-[#F3F1EC] p-1 rounded-xl gap-1">
-                      <button type="button" data-action="set-header-target" data-target="regular"
-                        class="py-1.5 rounded-lg text-[11px] font-bold ${ui.headerEditorTarget === 'regular' ? 'bg-[#1F4E3D] text-white' : 'text-stone-700'}">
-                        Não Adaptado (Regular)
-                      </button>
-                      <button type="button" data-action="set-header-target" data-target="adapted"
-                        class="py-1.5 rounded-lg text-[11px] font-bold ${ui.headerEditorTarget === 'adapted' ? 'bg-[#1F4E3D] text-white' : 'text-stone-700'}">
-                        Adaptado (Silencioso)
-                      </button>
+                      <button type="button" data-action="set-header-target" data-target="regular" class="py-1.5 rounded-lg text-[11px] font-bold ${ui.headerEditorTarget === 'regular' ? 'bg-[#1F4E3D] text-white' : 'text-stone-700'}">Não Adaptado (Regular)</button>
+                      <button type="button" data-action="set-header-target" data-target="adapted" class="py-1.5 rounded-lg text-[11px] font-bold ${ui.headerEditorTarget === 'adapted' ? 'bg-[#1F4E3D] text-white' : 'text-stone-700'}">Adaptado (Silencioso)</button>
                     </div>
-
                     <div>
                       <label class="block text-[10px] font-bold text-stone-500 mb-1">Linha Superior ({colegio}, {materia})</label>
                       <input type="text" data-action="edit-header-field" data-field="institutionLine" value="${escapeHtml(activeEditorHdr.institutionLine)}" class="w-full px-3 py-1.5 rounded-xl border border-[#E5E2DC] text-xs" />
@@ -1309,15 +1371,9 @@
                       <textarea rows="2" data-action="edit-header-field" data-field="instructions" class="w-full px-3 py-1.5 rounded-xl border border-[#E5E2DC] text-xs">${escapeHtml(activeEditorHdr.instructions)}</textarea>
                     </div>
                     <div class="flex flex-wrap gap-3 text-xs">
-                      <label class="flex items-center gap-1 cursor-pointer">
-                        <input type="checkbox" data-action="toggle-header-bool" data-field="showTeacher" ${activeEditorHdr.showTeacher ? 'checked' : ''} class="accent-[#1F4E3D]" /> Docente
-                      </label>
-                      <label class="flex items-center gap-1 cursor-pointer">
-                        <input type="checkbox" data-action="toggle-header-bool" data-field="showStudentLine" ${activeEditorHdr.showStudentLine ? 'checked' : ''} class="accent-[#1F4E3D]" /> Estudante
-                      </label>
-                      <label class="flex items-center gap-1 cursor-pointer">
-                        <input type="checkbox" data-action="toggle-header-bool" data-field="showDateLine" ${activeEditorHdr.showDateLine ? 'checked' : ''} class="accent-[#1F4E3D]" /> Data
-                      </label>
+                      <label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" data-action="toggle-header-bool" data-field="showTeacher" ${activeEditorHdr.showTeacher ? 'checked' : ''} class="accent-[#1F4E3D]" /> Docente</label>
+                      <label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" data-action="toggle-header-bool" data-field="showStudentLine" ${activeEditorHdr.showStudentLine ? 'checked' : ''} class="accent-[#1F4E3D]" /> Estudante</label>
+                      <label class="flex items-center gap-1 cursor-pointer"><input type="checkbox" data-action="toggle-header-bool" data-field="showDateLine" ${activeEditorHdr.showDateLine ? 'checked' : ''} class="accent-[#1F4E3D]" /> Data</label>
                     </div>
                   </div>
                 ` : ''}
@@ -1336,35 +1392,19 @@
                 ` : ''}
               </div>
 
-              <!-- Coluna Direita: Folha de Pré-Visualização e Impressão -->
               <div id="print-area" class="lg:col-span-7 bg-white rounded-2xl border border-[#E5E2DC] p-5 space-y-4">
                 <div class="no-print flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E5E2DC]">
                   <div class="flex flex-wrap gap-1 bg-[#F3F1EC] p-1 rounded-xl">
-                    <button type="button" data-action="set-exam-preview" data-tab="padrao"
-                      class="px-3 py-1.5 rounded-lg text-xs font-bold ${ui.examPreviewTab === 'padrao' ? 'bg-white shadow-2xs' : 'text-stone-600'}">
-                      Versão Padrão
-                    </button>
-                    <button type="button" data-action="set-exam-preview" data-tab="versao_b"
-                      class="px-3 py-1.5 rounded-lg text-xs font-bold ${ui.examPreviewTab === 'versao_b' ? 'bg-white shadow-2xs' : 'text-stone-600'}">
-                      Versão B
-                    </button>
+                    <button type="button" data-action="set-exam-preview" data-tab="padrao" class="px-3 py-1.5 rounded-lg text-xs font-bold ${ui.examPreviewTab === 'padrao' ? 'bg-white shadow-2xs' : 'text-stone-600'}">Versão Padrão</button>
+                    <button type="button" data-action="set-exam-preview" data-tab="versao_b" class="px-3 py-1.5 rounded-lg text-xs font-bold ${ui.examPreviewTab === 'versao_b' ? 'bg-white shadow-2xs' : 'text-stone-600'}">Versão B</button>
                     ${currentExam.adaptedQuestions ? `
-                      <button type="button" data-action="set-exam-preview" data-tab="silenciosa"
-                        class="px-3 py-1.5 rounded-lg text-xs font-bold ${ui.examPreviewTab === 'silenciosa' ? 'bg-[#1F4E3D] text-white' : 'text-stone-700'}">
-                        Versão Silenciosa
-                      </button>
+                      <button type="button" data-action="set-exam-preview" data-tab="silenciosa" class="px-3 py-1.5 rounded-lg text-xs font-bold ${ui.examPreviewTab === 'silenciosa' ? 'bg-[#1F4E3D] text-white' : 'text-stone-700'}">Versão Silenciosa</button>
                     ` : ''}
-                    <button type="button" data-action="set-exam-preview" data-tab="gabarito"
-                      class="px-3 py-1.5 rounded-lg text-xs font-bold ${ui.examPreviewTab === 'gabarito' ? 'bg-white shadow-2xs' : 'text-stone-600'}">
-                      Gabarito
-                    </button>
+                    <button type="button" data-action="set-exam-preview" data-tab="gabarito" class="px-3 py-1.5 rounded-lg text-xs font-bold ${ui.examPreviewTab === 'gabarito' ? 'bg-white shadow-2xs' : 'text-stone-600'}">Gabarito</button>
                   </div>
-                  <button type="button" onclick="window.print()" class="px-3.5 py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold">
-                    🖨️ Imprimir Folha
-                  </button>
+                  <button type="button" onclick="window.print()" class="px-3.5 py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold">🖨️ Imprimir Folha</button>
                 </div>
 
-                <!-- Cabeçalho Renderizado -->
                 <div class="${borderClass}">
                   <div class="flex items-center justify-between border-b border-stone-300 pb-2 mb-2">
                     <span class="text-xs font-bold uppercase text-stone-600">${escapeHtml(resolveTokens(printHdr.institutionLine))}</span>
@@ -1387,7 +1427,6 @@
                   ${printHdr.instructions ? `<p class="mt-2 pt-2 border-t border-stone-200 text-xs text-stone-700">${escapeHtml(resolveTokens(printHdr.instructions))}</p>` : ''}
                 </div>
 
-                <!-- Questões -->
                 <div class="space-y-4">
                   ${displayedQuestions.map((q, idx) => `
                     <div class="p-3 rounded-xl border border-stone-200 space-y-2">
@@ -1417,9 +1456,6 @@
         `;
       }
 
-      // =========================================================================
-      // ABA 6: PARECERES INDIVIDUAIS (LGPD + NOTAS + FALTAS BIMESTRAIS + EDIÇÃO)
-      // =========================================================================
       function renderPareceresView() {
         const { classes, teacher } = ui.vault;
         const cls = classes.find(c => c.id === ui.selectedClassId) || classes[0];
@@ -1443,7 +1479,6 @@
             </div>
 
             <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
-              <!-- Lista de Alunos -->
               <div class="lg:col-span-4 bg-white rounded-2xl border border-[#E5E2DC] p-3 space-y-1.5 max-h-[560px] overflow-y-auto">
                 ${cls.students.map(st => {
                   const stAbs = getStudentBimesterAbsences(cls, st.id);
@@ -1460,7 +1495,6 @@
                 }).join('')}
               </div>
 
-              <!-- Dossiê e Gerador -->
               <div class="lg:col-span-8 bg-white rounded-2xl border border-[#E5E2DC] p-5 space-y-4">
                 <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E5E2DC]">
                   <div>
@@ -1469,7 +1503,6 @@
                   </div>
                 </div>
 
-                <!-- Quadro de Notas e Faltas por Bimestre -->
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <div class="p-3.5 rounded-xl bg-[#F8F7F4] border border-[#E5E2DC]">
                     <p class="text-[11px] font-extrabold uppercase text-stone-500 mb-2">Notas por Bimestre (Média: ${grades.avg.replace('.', ',')})</p>
@@ -1496,7 +1529,6 @@
                   </div>
                 </div>
 
-                <!-- Anotações Individuais (Adicionar, Editar e Excluir) -->
                 <div class="space-y-2">
                   <p class="text-xs font-extrabold">Anotações Pedagógicas Registradas</p>
                   <form id="add-student-note-form" class="flex gap-2">
@@ -1517,8 +1549,7 @@
                   </div>
                 </div>
 
-                <button type="button" data-action="generate-parecer" ${ui.isBusy ? 'disabled' : ''}
-                  class="w-full py-2.5 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold hover:bg-[#173b2e]">
+                <button type="button" data-action="generate-parecer" ${ui.isBusy ? 'disabled' : ''} class="w-full py-2.5 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold hover:bg-[#173b2e]">
                   ${ui.isBusy ? '⏳ Redigindo parecer com código anônimo...' : `✨ Gerar Parecer Descritivo (${anonCode} → ${escapeHtml(student.name)})`}
                 </button>
 
@@ -1537,13 +1568,9 @@
         `;
       }
 
-      // =========================================================================
-      // ABAS DINÂMICAS PERSONALIZADAS
-      // =========================================================================
       function renderCustomTabView(tabId) {
         const tab = (ui.vault.customTabs || []).find(t => t.id === tabId);
         if (!tab) return `<p class="text-xs text-stone-500">Aba não encontrada.</p>`;
-
         return `
           <div class="space-y-5">
             <div class="flex flex-wrap items-center justify-between gap-3">
@@ -1551,10 +1578,7 @@
                 <h1 class="text-2xl font-extrabold">${escapeHtml(tab.title)}</h1>
                 <p class="text-xs text-stone-500">${escapeHtml(tab.description || 'Aba personalizada do professor')}</p>
               </div>
-              <button type="button" data-action="delete-custom-tab" data-id="${escapeHtml(tab.id)}"
-                class="px-3 py-1.5 rounded-xl bg-red-50 text-red-700 text-xs font-bold">
-                Excluir esta aba
-              </button>
+              <button type="button" data-action="delete-custom-tab" data-id="${escapeHtml(tab.id)}" class="px-3 py-1.5 rounded-xl bg-red-50 text-red-700 text-xs font-bold">Excluir esta aba</button>
             </div>
 
             <div class="bg-white rounded-2xl border border-[#E5E2DC] p-5 space-y-4">
@@ -1570,9 +1594,7 @@
                   <div class="p-3.5 rounded-xl bg-[#F8F7F4] border border-[#E5E2DC] space-y-1.5">
                     <div class="flex items-center justify-between">
                       <span class="text-xs font-extrabold">${escapeHtml(it.student)}</span>
-                      <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${it.status === 'Atrasado' ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-800'}">
-                        ${escapeHtml(it.status || 'Ativo')}
-                      </span>
+                      <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${it.status === 'Atrasado' ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-800'}">${escapeHtml(it.status || 'Ativo')}</span>
                     </div>
                     <p class="text-xs text-stone-700">Item: <strong>${escapeHtml(it.item)}</strong></p>
                     <p class="text-[11px] text-stone-500">Prazo: ${escapeHtml(it.dueDate || '-')}</p>
@@ -1588,17 +1610,26 @@
         `;
       }
 
-      // =========================================================================
-      // MODAIS (PERFIL DO PROFESSOR, COPIAR NOTAS, CRIAR ABA, ADICIONAR HORÁRIO)
-      // =========================================================================
       function renderModal() {
         if (!ui.modal) return '';
         const { teacher, classes } = ui.vault;
-
         let title = '';
         let body = '';
 
-        if (ui.modal.type === 'teacher') {
+        if (ui.modal.type === 'syncConflict') {
+          title = 'Conflito de Sincronização Detectado';
+          body = `
+            <div class="space-y-3">
+              <p class="text-xs text-stone-600 leading-relaxed">
+                Existem alterações neste aparelho e também uma versão mais recente na nuvem (${escapeHtml(ui.conflictRemoteUpdatedAt || '')}). Qual versão você deseja manter?
+              </p>
+              <div class="flex flex-col gap-2 pt-1">
+                <button type="button" data-action="resolve-conflict" data-choice="cloud" class="w-full py-2.5 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold">☁️ Usar versão da nuvem (Supabase)</button>
+                <button type="button" data-action="resolve-conflict" data-choice="local" class="w-full py-2.5 rounded-xl bg-[#F5E6A8] text-[#1C1B18] text-xs font-bold">💻 Enviar versão deste aparelho para a nuvem</button>
+              </div>
+            </div>
+          `;
+        } else if (ui.modal.type === 'teacher') {
           title = 'Perfil e Dados do Professor';
           body = `
             <form id="teacher-profile-form" class="space-y-3">
@@ -1616,7 +1647,7 @@
                 </div>
               </div>
               <div>
-                <label class="block text-[11px] font-bold text-stone-600 mb-1">Matéria(s) Lecionada(s) <span class="font-normal text-stone-400">(separe por vírgula)</span></label>
+                <label class="block text-[11px] font-bold text-stone-600 mb-1">Matéria(s) Lecionada(s)</label>
                 <input type="text" name="subjects" required value="${escapeHtml((teacher.subjects || []).join(', '))}" class="w-full px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs" />
               </div>
               <div class="grid grid-cols-2 gap-2">
@@ -1707,9 +1738,15 @@
         `;
       }
 
-      // =========================================================================
-      // RENDERIZAÇÃO PRINCIPAL
-      // =========================================================================
+      function renderToast() {
+        if (!ui.toast) return '';
+        return `
+          <div class="fixed bottom-4 right-4 z-50 px-4 py-3 rounded-2xl shadow-lg text-xs font-bold text-white ${ui.toast.isError ? 'bg-red-600' : 'bg-[#1F4E3D]'}">
+            ${escapeHtml(ui.toast.msg)}
+          </div>
+        `;
+      }
+
       function render() {
         const root = document.getElementById('app');
         if (!root) return;
@@ -1732,9 +1769,7 @@
         root.innerHTML = `
           <div class="min-h-screen flex flex-col lg:flex-row">
             ${renderSidebar()}
-            <main class="flex-1 p-4 md:p-7 max-w-7xl mx-auto w-full">
-              ${mainContent}
-            </main>
+            <main class="flex-1 p-4 md:p-7 max-w-7xl mx-auto w-full">${mainContent}</main>
           </div>
           ${renderModal()}
           ${renderToast()}
@@ -1742,66 +1777,57 @@
         bindEvents();
       }
 
-      function renderToast() {
-        if (!ui.toast) return '';
-        return `
-          <div class="fixed bottom-4 right-4 z-50 px-4 py-3 rounded-2xl shadow-lg text-xs font-bold text-white ${ui.toast.isError ? 'bg-red-600' : 'bg-[#1F4E3D]'}">
-            ${escapeHtml(ui.toast.msg)}
-          </div>
-        `;
-      }
-
-      // =========================================================================
-      // VINCULAÇÃO DE EVENTOS INTERATIVOS
-      // =========================================================================
       function bindEvents() {
-        // Login / Registro
         const authForm = document.getElementById('auth-form');
         if (authForm) {
-          authForm.onsubmit = (e) => {
+          authForm.onsubmit = async (e) => {
             e.preventDefault();
             const fd = new FormData(authForm);
             const email = String(fd.get('email') || '').trim().toLowerCase();
             const pass = String(fd.get('password') || '');
             const shared = fd.get('sharedComputer') === 'on';
-            const accounts = JSON.parse(safeGetItem(localStorage, ACCOUNTS_KEY) || '{}');
-            const passHash = simpleHash(email + '::' + pass);
 
-            if (ui.authMode === 'register') {
-              const name = String(fd.get('name') || '').trim();
-              const title = String(fd.get('title') || 'Prof.');
-              const subjects = String(fd.get('subjects') || 'Matemática').split(',').map(s => s.trim()).filter(Boolean);
-              const accKey = simpleHash(email);
-              accounts[accKey] = { email, passHash, name, title, subjects };
-              safeSetItem(localStorage, ACCOUNTS_KEY, JSON.stringify(accounts));
+            if (!window.supabaseClient) {
+              showToast('Supabase não inicializado. Verifique URL e chave.', true);
+              return;
+            }
 
-              const newVault = createDemoVault({ name, title, email, subjects });
-              ui.accountKey = accKey;
-              ui.isSharedComputer = shared;
-              ui.vault = newVault;
-              saveVault();
-              safeSetItem(shared ? sessionStorage : localStorage, ACTIVE_SESSION_KEY, JSON.stringify({ accountKey: accKey, shared }));
-              showToast(`Bem-vindo(a), ${title} ${name}!`);
-            } else {
-              const accKey = simpleHash(email);
-              const found = accounts[accKey];
-              if (!found || found.passHash !== passHash) {
-                showToast('E-mail ou senha inválidos. Crie seu perfil ou use o acesso demonstrativo.', true);
-                return;
+            ui.isBusy = true;
+            render();
+
+            try {
+              if (ui.authMode === 'register') {
+                const name = String(fd.get('name') || '').trim();
+                const title = String(fd.get('title') || 'Prof.');
+                const subjects = String(fd.get('subjects') || 'Matemática').split(',').map(s => s.trim()).filter(Boolean);
+                const { data, error } = await window.supabaseClient.auth.signUp({
+                  email,
+                  password: pass,
+                  options: { data: { full_name: name, title, subjects } }
+                });
+                if (error) throw error;
+                if (data?.session?.user) {
+                  await hydrateFromSupabaseUser(data.session.user, shared);
+                  showToast(`Bem-vindo(a), ${title} ${name}!`);
+                } else {
+                  ui.authMode = 'login';
+                  showToast('Conta criada! Se a confirmação de e-mail estiver ativa, confirme no e-mail e entre.');
+                }
+              } else {
+                const { data, error } = await window.supabaseClient.auth.signInWithPassword({ email, password: pass });
+                if (error) throw error;
+                await hydrateFromSupabaseUser(data.user, shared);
+                showToast('Sessão iniciada e sincronizada com a nuvem!');
               }
-              const storage = shared ? sessionStorage : localStorage;
-              const existingVault = safeGetItem(storage, VAULT_PREFIX + accKey) || safeGetItem(localStorage, VAULT_PREFIX + accKey);
-              ui.accountKey = accKey;
-              ui.isSharedComputer = shared;
-              ui.vault = existingVault ? JSON.parse(existingVault) : createDemoVault(found);
-              saveVault();
-              safeSetItem(storage, ACTIVE_SESSION_KEY, JSON.stringify({ accountKey: accKey, shared }));
-              showToast(`Sessão iniciada com sucesso!`);
+            } catch (err) {
+              showToast(err?.message || 'Falha na autenticação.', true);
+            } finally {
+              ui.isBusy = false;
+              render();
             }
           };
         }
 
-        // Importar backup na tela de login
         const authImport = document.getElementById('auth-import-backup');
         if (authImport) {
           authImport.onchange = (e) => {
@@ -1814,11 +1840,12 @@
                 if (!parsed.teacher || !parsed.classes) throw new Error('Arquivo inválido');
                 const accKey = simpleHash(parsed.teacher.email || 'backup_' + Date.now());
                 ui.accountKey = accKey;
+                ui.isDemoMode = true;
                 ui.isSharedComputer = false;
                 ui.vault = parsed;
-                saveVault();
+                saveVault({ skipCloud: true });
                 safeSetItem(localStorage, ACTIVE_SESSION_KEY, JSON.stringify({ accountKey: accKey, shared: false }));
-                showToast('Backup restaurado com sucesso!');
+                showToast('Backup restaurado localmente! Faça login na nuvem para enviar ao Supabase.');
               } catch (err) {
                 showToast('Não foi possível ler o arquivo de backup.', true);
               }
@@ -1827,7 +1854,6 @@
           };
         }
 
-        // Botões com data-action
         document.querySelectorAll('[data-action]').forEach(el => {
           el.onclick = async () => {
             const act = el.getAttribute('data-action');
@@ -1839,19 +1865,55 @@
               const accKey = 'demo_renata';
               const existing = safeGetItem(localStorage, VAULT_PREFIX + accKey);
               ui.accountKey = accKey;
+              ui.userId = null;
+              ui.isDemoMode = true;
               ui.isSharedComputer = false;
+              ui.cloudStatus = 'local';
               ui.vault = existing ? JSON.parse(existing) : createDemoVault();
-              saveVault();
+              saveVault({ skipCloud: true });
               safeSetItem(localStorage, ACTIVE_SESSION_KEY, JSON.stringify({ accountKey: accKey, shared: false }));
               showToast('Perfil demonstrativo da Profa. Renata carregado!');
+            } else if (act === 'sync-now') {
+              await syncNow();
+            } else if (act === 'resolve-conflict') {
+              const choice = el.getAttribute('data-choice');
+              if (choice === 'cloud' && ui.conflictRemoteVault) {
+                ui.vault = ui.conflictRemoteVault;
+                ui.lastCloudUpdatedAt = ui.conflictRemoteUpdatedAt;
+                ui.cloudStatus = 'synced';
+                const storage = ui.isSharedComputer ? sessionStorage : localStorage;
+                safeSetItem(storage, VAULT_PREFIX + ui.accountKey, JSON.stringify(ui.vault));
+                writeLocalMeta(ui.accountKey, { updatedAt: ui.conflictRemoteUpdatedAt, cloudUpdatedAt: ui.conflictRemoteUpdatedAt }, ui.isSharedComputer);
+                showToast('Versão da nuvem aplicada!');
+              } else {
+                const pushedAt = await cloudPushVault(ui.userId, ui.vault).catch(() => null);
+                if (pushedAt) {
+                  ui.lastCloudUpdatedAt = pushedAt;
+                  ui.cloudStatus = 'synced';
+                  writeLocalMeta(ui.accountKey, { updatedAt: pushedAt, cloudUpdatedAt: pushedAt }, ui.isSharedComputer);
+                  showToast('Versão deste aparelho enviada para a nuvem!');
+                }
+              }
+              ui.conflictRemoteVault = null;
+              ui.conflictRemoteUpdatedAt = null;
+              ui.modal = null;
+              render();
             } else if (act === 'logout') {
-              safeRemoveItem(sessionStorage, ACTIVE_SESSION_KEY);
-              safeRemoveItem(localStorage, ACTIVE_SESSION_KEY);
+              clearTimeout(ui._cloudSaveTimer);
+              if (window.supabaseClient && !ui.isDemoMode) {
+                try { await window.supabaseClient.auth.signOut(); } catch (e) {}
+              }
               if (ui.isSharedComputer && ui.accountKey) {
                 safeRemoveItem(sessionStorage, VAULT_PREFIX + ui.accountKey);
+                safeRemoveItem(sessionStorage, getMetaKey(ui.accountKey));
               }
+              safeRemoveItem(sessionStorage, ACTIVE_SESSION_KEY);
+              safeRemoveItem(localStorage, ACTIVE_SESSION_KEY);
               ui.accountKey = null;
+              ui.userId = null;
+              ui.isDemoMode = false;
               ui.vault = null;
+              ui.modal = null;
               render();
             } else if (act === 'export-backup') {
               const blob = new Blob([JSON.stringify(ui.vault, null, 2)], { type: 'application/json' });
@@ -1940,11 +2002,8 @@
               render();
             } else if (act === 'toggle-pei-select') {
               const pid = el.getAttribute('data-id');
-              if (ui.selectedPeiIds.includes(pid)) {
-                ui.selectedPeiIds = ui.selectedPeiIds.filter(x => x !== pid);
-              } else {
-                ui.selectedPeiIds.push(pid);
-              }
+              if (ui.selectedPeiIds.includes(pid)) ui.selectedPeiIds = ui.selectedPeiIds.filter(x => x !== pid);
+              else ui.selectedPeiIds.push(pid);
               render();
             } else if (act === 'generate-silent-pei') {
               if (ui.selectedPeiIds.length === 0) {
@@ -2012,22 +2071,14 @@
               const idx = Number(el.getAttribute('data-idx'));
               const cls = ui.vault.classes.find(c => c.id === ui.selectedClassId) || ui.vault.classes[0];
               const st = cls?.students.find(s => s.id === ui.selectedParecerStudentId) || cls?.students[0];
-              if (st) {
-                st.notes.splice(idx, 1);
-                saveVault();
-                showToast('Observação removida.');
-              }
+              if (st) { st.notes.splice(idx, 1); saveVault(); showToast('Observação removida.'); }
             } else if (act === 'edit-student-note') {
               const idx = Number(el.getAttribute('data-idx'));
               const cls = ui.vault.classes.find(c => c.id === ui.selectedClassId) || ui.vault.classes[0];
               const st = cls?.students.find(s => s.id === ui.selectedParecerStudentId) || cls?.students[0];
               if (st) {
                 const updated = prompt('Editar anotação:', st.notes[idx]);
-                if (updated !== null && updated.trim()) {
-                  st.notes[idx] = updated.trim();
-                  saveVault();
-                  showToast('Observação atualizada!');
-                }
+                if (updated !== null && updated.trim()) { st.notes[idx] = updated.trim(); saveVault(); showToast('Observação atualizada!'); }
               }
             } else if (act === 'generate-parecer') {
               const cls = ui.vault.classes.find(c => c.id === ui.selectedClassId) || ui.vault.classes[0];
@@ -2036,7 +2087,6 @@
               const grades = calcStudentGrades(st, ui.vault.teacher.passingGrade);
               const abs = getStudentBimesterAbsences(cls, st.id);
               const notesText = (st.notes || []).join(' ') || 'Participa das propostas desenvolvidas em sala de aula.';
-
               ui.generatedParecer = `No decorrer do período letivo na disciplina de ${cls.subject} (${cls.school} — ${cls.name}), o(a) estudante ${st.name} apresentou média parcial de ${grades.avg.replace('.', ',')} (1º Bim.: ${formatNumberBR(st.b1) || '-'}; 2º Bim.: ${formatNumberBR(st.b2) || '-'}; 3º Bim.: ${formatNumberBR(st.b3) || '-'}; 4º Bim.: ${formatNumberBR(st.b4) || '-'}) e registrou ${abs.total} falta(s) acumulada(s) (1ºB: ${abs['1º bim.']}, 2ºB: ${abs['2º bim.']}, 3ºB: ${abs['3º bim.']}, 4ºB: ${abs['4º bim.']}). Em relação ao acompanhamento pedagógico: ${notesText} Seguiremos fortalecendo a autonomia e o acompanhamento contínuo nas próximas etapas.`;
               render();
               showToast('Parecer descritivo gerado com privacidade!');
@@ -2056,15 +2106,11 @@
               ui.modal = null;
               showToast('Notas copiadas com sucesso!');
             } else if (act === 'delete-schedule') {
-              const id = el.getAttribute('data-id');
-              ui.vault.schedule = ui.vault.schedule.filter(s => s.id !== id);
-              saveVault();
-              render();
+              ui.vault.schedule = ui.vault.schedule.filter(s => s.id !== el.getAttribute('data-id'));
+              saveVault(); render();
             } else if (act === 'delete-school') {
-              const id = el.getAttribute('data-id');
-              ui.vault.schools = ui.vault.schools.filter(s => s.id !== id);
-              saveVault();
-              render();
+              ui.vault.schools = ui.vault.schools.filter(s => s.id !== el.getAttribute('data-id'));
+              saveVault(); render();
             } else if (act === 'edit-school') {
               const id = el.getAttribute('data-id');
               const sc = ui.vault.schools.find(s => s.id === id);
@@ -2074,91 +2120,51 @@
                   const oldName = sc.name;
                   sc.name = novo.trim();
                   ui.vault.classes.forEach(c => { if (c.schoolId === id || c.school === oldName) c.school = sc.name; });
-                  saveVault();
-                  render();
+                  saveVault(); render();
                 }
               }
             } else if (act === 'delete-class') {
-              const id = el.getAttribute('data-id');
-              ui.vault.classes = ui.vault.classes.filter(c => c.id !== id);
-              saveVault();
-              render();
+              ui.vault.classes = ui.vault.classes.filter(c => c.id !== el.getAttribute('data-id'));
+              saveVault(); render();
             } else if (act === 'edit-class') {
-              const id = el.getAttribute('data-id');
-              const c = ui.vault.classes.find(x => x.id === id);
+              const c = ui.vault.classes.find(x => x.id === el.getAttribute('data-id'));
               if (c) {
                 const novoNome = prompt('Nome da turma:', c.name);
                 if (novoNome && novoNome.trim()) c.name = novoNome.trim();
                 const novaMat = prompt('Matéria desta turma:', c.subject);
                 if (novaMat && novaMat.trim()) c.subject = novaMat.trim();
-                saveVault();
-                render();
+                saveVault(); render();
               }
             } else if (act === 'delete-student') {
-              const cid = el.getAttribute('data-class-id');
-              const sid = el.getAttribute('data-student-id');
-              const c = ui.vault.classes.find(x => x.id === cid);
-              if (c) {
-                c.students = c.students.filter(s => s.id !== sid);
-                saveVault();
-                render();
-              }
+              const c = ui.vault.classes.find(x => x.id === el.getAttribute('data-class-id'));
+              if (c) { c.students = c.students.filter(s => s.id !== el.getAttribute('data-student-id')); saveVault(); render(); }
             } else if (act === 'edit-student') {
-              const cid = el.getAttribute('data-class-id');
-              const sid = el.getAttribute('data-student-id');
-              const c = ui.vault.classes.find(x => x.id === cid);
-              const st = c?.students.find(s => s.id === sid);
+              const c = ui.vault.classes.find(x => x.id === el.getAttribute('data-class-id'));
+              const st = c?.students.find(s => s.id === el.getAttribute('data-student-id'));
               if (st) {
                 const novo = prompt('Nome do estudante:', st.name);
-                if (novo && novo.trim()) st.name = novo.trim();
-                saveVault();
-                render();
+                if (novo && novo.trim()) { st.name = novo.trim(); saveVault(); render(); }
               }
             } else if (act === 'delete-custom-tab') {
-              const id = el.getAttribute('data-id');
-              ui.vault.customTabs = ui.vault.customTabs.filter(t => t.id !== id);
+              ui.vault.customTabs = ui.vault.customTabs.filter(t => t.id !== el.getAttribute('data-id'));
               ui.activeTab = 'hoje';
-              saveVault();
-              render();
+              saveVault(); render();
             } else if (act === 'toggle-custom-item-status') {
-              const tid = el.getAttribute('data-tab-id');
-              const iid = el.getAttribute('data-item-id');
-              const tab = ui.vault.customTabs.find(t => t.id === tid);
-              const it = tab?.items.find(i => i.id === iid);
-              if (it) {
-                it.status = it.status === 'Atrasado' ? 'Concluído' : 'Atrasado';
-                saveVault();
-                render();
-              }
+              const tab = ui.vault.customTabs.find(t => t.id === el.getAttribute('data-tab-id'));
+              const it = tab?.items.find(i => i.id === el.getAttribute('data-item-id'));
+              if (it) { it.status = it.status === 'Atrasado' ? 'Concluído' : 'Atrasado'; saveVault(); render(); }
             } else if (act === 'delete-custom-item') {
-              const tid = el.getAttribute('data-tab-id');
-              const iid = el.getAttribute('data-item-id');
-              const tab = ui.vault.customTabs.find(t => t.id === tid);
-              if (tab) {
-                tab.items = tab.items.filter(i => i.id !== iid);
-                saveVault();
-                render();
-              }
+              const tab = ui.vault.customTabs.find(t => t.id === el.getAttribute('data-tab-id'));
+              if (tab) { tab.items = tab.items.filter(i => i.id !== el.getAttribute('data-item-id')); saveVault(); render(); }
             }
           };
         });
 
-        // Inputs de alteração contínua
         const turmaSel = document.getElementById('turma-selector');
-        if (turmaSel) {
-          turmaSel.onchange = (e) => {
-            ui.selectedClassId = e.target.value;
-            render();
-          };
-        }
+        if (turmaSel) turmaSel.onchange = (e) => { ui.selectedClassId = e.target.value; render(); };
 
         const attDateInp = document.getElementById('att-date-input');
-        if (attDateInp) {
-          attDateInp.onchange = (e) => {
-            ui.attendanceDate = e.target.value;
-            render();
-          };
-        }
+        if (attDateInp) attDateInp.onchange = (e) => { ui.attendanceDate = e.target.value; render(); };
 
         document.querySelectorAll('[data-action="update-grade"]').forEach(inp => {
           inp.onchange = (e) => {
@@ -2169,47 +2175,28 @@
             if (st) {
               const raw = e.target.value;
               st[field] = raw === '' ? null : Math.min(10, Math.max(0, Number(raw)));
-              saveVault();
-              render();
+              saveVault(); render();
             }
           };
         });
 
-        // Campos de cabeçalho editável
         document.querySelectorAll('[data-action="edit-header-field"]').forEach(inp => {
           inp.oninput = (e) => {
             const field = inp.getAttribute('data-field');
             const targetObj = ui.headerEditorTarget === 'adapted' ? ui.vault.adaptedHeader : ui.vault.regularHeader;
             targetObj[field] = e.target.value;
-            saveVault();
-            render();
+            saveVault(); render();
           };
         });
 
-        // Controles de avaliação
         const examClsSel = document.getElementById('exam-class-select');
-        if (examClsSel) {
-          examClsSel.onchange = (e) => {
-            ui.vault.currentExam.classId = e.target.value;
-            saveVault();
-            render();
-          };
-        }
+        if (examClsSel) examClsSel.onchange = (e) => { ui.vault.currentExam.classId = e.target.value; saveVault(); render(); };
+
         const examTypeSel = document.getElementById('exam-type-select');
-        if (examTypeSel) {
-          examTypeSel.onchange = (e) => {
-            ui.vault.currentExam.instrumentType = e.target.value;
-            saveVault();
-            render();
-          };
-        }
+        if (examTypeSel) examTypeSel.onchange = (e) => { ui.vault.currentExam.instrumentType = e.target.value; saveVault(); render(); };
+
         const examTitleInp = document.getElementById('exam-title-input');
-        if (examTitleInp) {
-          examTitleInp.oninput = (e) => {
-            ui.vault.currentExam.title = e.target.value;
-            saveVault();
-          };
-        }
+        if (examTitleInp) examTitleInp.oninput = (e) => { ui.vault.currentExam.title = e.target.value; saveVault(); };
 
         const examSrcFile = document.getElementById('exam-source-file');
         if (examSrcFile) {
@@ -2239,22 +2226,18 @@
               correctIndex: Number(fd.get('correctIndex')),
               explanation: 'Questão inserida manualmente pelo docente.'
             });
-            saveVault();
-            showToast('Questão adicionada!');
+            saveVault(); showToast('Questão adicionada!');
           };
         }
 
-        // CRUD Escolas, Turmas e Alunos
         const addSchoolForm = document.getElementById('add-school-form');
         if (addSchoolForm) {
           addSchoolForm.onsubmit = (e) => {
             e.preventDefault();
-            const fd = new FormData(addSchoolForm);
-            const name = String(fd.get('schoolName') || '').trim();
+            const name = String(new FormData(addSchoolForm).get('schoolName') || '').trim();
             if (!name) return;
             ui.vault.schools.push({ id: 'sch-' + Date.now(), name });
-            saveVault();
-            showToast('Colégio adicionado!');
+            saveVault(); showToast('Colégio adicionado!');
           };
         }
 
@@ -2268,20 +2251,10 @@
             const subject = String(fd.get('subject'));
             const sc = ui.vault.schools.find(s => s.id === schoolId);
             const colors = ['#F5E6A8', '#D7EAD9', '#E3DFF5', '#FADBD8'];
-            const newCls = {
-              id: 'cls-' + Date.now(),
-              name,
-              schoolId,
-              school: sc?.name || 'Colégio',
-              subject,
-              color: colors[ui.vault.classes.length % colors.length],
-              students: [],
-              attendanceHistory: []
-            };
+            const newCls = { id: 'cls-' + Date.now(), name, schoolId, school: sc?.name || 'Colégio', subject, color: colors[ui.vault.classes.length % colors.length], students: [], attendanceHistory: [] };
             ui.vault.classes.push(newCls);
             ui.selectedClassId = newCls.id;
-            saveVault();
-            showToast('Turma adicionada!');
+            saveVault(); showToast('Turma adicionada!');
           };
         }
 
@@ -2295,21 +2268,12 @@
             const pei = fd.getAll('pei').map(String);
             const cls = ui.vault.classes.find(c => c.id === classId);
             if (!cls || !studentName) return;
-            cls.students.push({
-              id: 'st-' + Date.now(),
-              num: cls.students.length + 1,
-              name: studentName,
-              b1: null, b2: null, b3: null, b4: null,
-              pei,
-              notes: []
-            });
+            cls.students.push({ id: 'st-' + Date.now(), num: cls.students.length + 1, name: studentName, b1: null, b2: null, b3: null, b4: null, pei, notes: [] });
             ui.selectedClassId = classId;
-            saveVault();
-            showToast('Estudante cadastrado!');
+            saveVault(); showToast('Estudante cadastrado!');
           };
         }
 
-        // Pareceres
         const parecerClsSel = document.getElementById('parecer-class-select');
         if (parecerClsSel) {
           parecerClsSel.onchange = (e) => {
@@ -2325,20 +2289,13 @@
         if (addNoteForm) {
           addNoteForm.onsubmit = (e) => {
             e.preventDefault();
-            const fd = new FormData(addNoteForm);
-            const txt = String(fd.get('noteText') || '').trim();
+            const txt = String(new FormData(addNoteForm).get('noteText') || '').trim();
             const cls = ui.vault.classes.find(c => c.id === ui.selectedClassId) || ui.vault.classes[0];
             const st = cls?.students.find(s => s.id === ui.selectedParecerStudentId) || cls?.students[0];
-            if (st && txt) {
-              st.notes = st.notes || [];
-              st.notes.push(txt);
-              saveVault();
-              showToast('Observação registrada!');
-            }
+            if (st && txt) { st.notes = st.notes || []; st.notes.push(txt); saveVault(); showToast('Observação registrada!'); }
           };
         }
 
-        // Modais
         const teacherForm = document.getElementById('teacher-profile-form');
         if (teacherForm) {
           teacherForm.onsubmit = (e) => {
@@ -2351,14 +2308,11 @@
             ui.vault.teacher.subjects = newSubjects.length ? newSubjects : ['Matemática'];
             ui.vault.teacher.passingGrade = Number(fd.get('passingGrade')) || 6.0;
             ui.vault.teacher.maxAbsencesDefault = Number(fd.get('maxAbsencesDefault')) || 20;
-
-            // Atualiza automaticamente a matéria nas turmas que usavam a matéria anterior
             if (oldSubjects.length === 1 && ui.vault.teacher.subjects.length === 1) {
               ui.vault.classes.forEach(c => { c.subject = ui.vault.teacher.subjects[0]; });
             }
             ui.modal = null;
-            saveVault();
-            showToast('Dados do professor atualizados!');
+            saveVault(); showToast('Dados do professor atualizados!');
           };
         }
 
@@ -2367,14 +2321,11 @@
           createTabForm.onsubmit = (e) => {
             e.preventDefault();
             const fd = new FormData(createTabForm);
-            const title = String(fd.get('title') || '').trim();
-            const description = String(fd.get('description') || '').trim();
             const id = 'tab-' + Date.now();
-            ui.vault.customTabs.push({ id, title, description, items: [] });
+            ui.vault.customTabs.push({ id, title: String(fd.get('title')).trim(), description: String(fd.get('description') || '').trim(), items: [] });
             ui.activeTab = 'custom:' + id;
             ui.modal = null;
-            saveVault();
-            showToast('Nova aba criada!');
+            saveVault(); showToast('Nova aba criada!');
           };
         }
 
@@ -2384,17 +2335,9 @@
             e.preventDefault();
             const fd = new FormData(addSchedForm);
             const planTitle = String(fd.get('planTitle') || '').trim();
-            ui.vault.schedule.push({
-              id: 'sc-' + Date.now(),
-              day: String(fd.get('day')),
-              time: String(fd.get('time')),
-              classId: String(fd.get('classId')),
-              planTitle,
-              hasPlan: Boolean(planTitle)
-            });
+            ui.vault.schedule.push({ id: 'sc-' + Date.now(), day: String(fd.get('day')), time: String(fd.get('time')), classId: String(fd.get('classId')), planTitle, hasPlan: Boolean(planTitle) });
             ui.modal = null;
-            saveVault();
-            showToast('Horário adicionado à semana!');
+            saveVault(); showToast('Horário adicionado à semana!');
           };
         }
 
@@ -2406,30 +2349,33 @@
             const fd = new FormData(addCustomItemForm);
             const tab = ui.vault.customTabs.find(t => t.id === tid);
             if (tab) {
-              tab.items.push({
-                id: 'it-' + Date.now(),
-                student: String(fd.get('student')),
-                item: String(fd.get('item')),
-                dueDate: String(fd.get('dueDate')),
-                status: 'No prazo'
-              });
-              saveVault();
-              render();
+              tab.items.push({ id: 'it-' + Date.now(), student: String(fd.get('student')), item: String(fd.get('item')), dueDate: String(fd.get('dueDate')), status: 'No prazo' });
+              saveVault(); render();
             }
           };
         }
       }
 
-      // =========================================================================
-      // INICIALIZAÇÃO DEFENSIVA
-      // =========================================================================
-      try {
-        loadInitialSession();
-        render();
-      } catch (fatalErr) {
-        console.error(fatalErr);
-        document.getElementById('app').innerHTML = `<div class="p-6 text-red-700 font-bold">Erro ao iniciar: ${escapeHtml(fatalErr.message)}</div>`;
+      if (window.supabaseClient) {
+        window.supabaseClient.auth.onAuthStateChange((event, session) => {
+          if (event === 'SIGNED_OUT' && !ui.isDemoMode) {
+            ui.accountKey = null;
+            ui.userId = null;
+            ui.vault = null;
+            render();
+          }
+        });
       }
+
+      (async function boot() {
+        try {
+          await loadInitialSession();
+          render();
+        } catch (fatalErr) {
+          console.error(fatalErr);
+          document.getElementById('app').innerHTML = `<div class="p-6 text-red-700 font-bold">Erro ao iniciar: ${escapeHtml(fatalErr.message)}</div>`;
+        }
+      })();
     })();
   </script>
 </body>
