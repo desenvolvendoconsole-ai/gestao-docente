@@ -156,7 +156,9 @@
             title: '',
             questions: [],
             adaptedQuestions: null,
-            adaptedForStudentId: ''
+            adaptedForStudentId: '',
+            adaptedVersions: [],
+            activeAdaptedVersionId: ''
           },
           customTabs: []
         };
@@ -295,7 +297,9 @@
               }
             ],
             adaptedQuestions: null,
-            adaptedForStudentId: ''
+            adaptedForStudentId: '',
+            adaptedVersions: [],
+            activeAdaptedVersionId: ''
           },
           customTabs: [
             {
@@ -364,7 +368,9 @@
           currentExam: {
             ...base.currentExam,
             ...(rawVault.currentExam || {}),
-            questions: Array.isArray(rawVault.currentExam?.questions) ? rawVault.currentExam.questions : []
+            questions: Array.isArray(rawVault.currentExam?.questions) ? rawVault.currentExam.questions : [],
+            adaptedVersions: Array.isArray(rawVault.currentExam?.adaptedVersions) ? rawVault.currentExam.adaptedVersions : [],
+            activeAdaptedVersionId: rawVault.currentExam?.activeAdaptedVersionId || ''
           },
           customTabs: Array.isArray(rawVault.customTabs) ? rawVault.customTabs : []
         };
@@ -375,7 +381,23 @@
         cls.students.forEach((st, idx) => { st.num = idx + 1; });
       }
 
-      function adaptQuestionsForPei(questions, peiIds, studentName) {
+      function normalizeStudentPeiIds(student) {
+        const raw = Array.isArray(student?.pei) ? student.pei : [];
+        const cleaned = [...new Set(raw.map(x => String(x || '').trim().toLowerCase()).filter(Boolean))].sort();
+        if (cleaned.length > 0) return cleaned;
+        if (student?.hasPei) return ['geral'];
+        return [];
+      }
+
+      function formatPeiSignatureLabel(peiIds) {
+        if (!Array.isArray(peiIds) || peiIds.length === 0) return 'Sem PEI';
+        return peiIds.map(id => {
+          const found = PEI_CONDITIONS.find(p => p.id === id);
+          return found ? found.label : id.toUpperCase();
+        }).join(' + ');
+      }
+
+      function adaptQuestionsForPei(questions, peiIds, groupLabel) {
         const set = new Set(Array.isArray(peiIds) ? peiIds : []);
         return (questions || []).map((q) => {
           let stmt = String(q.statement || '');
@@ -403,14 +425,91 @@
           if (set.has('ansiedade')) {
             steps.push('Sem pressa: faça no seu ritmo.');
           }
+          if (set.has('geral')) {
+            steps.push('Adaptação conforme PEI registrado.');
+          }
 
           const hint = steps.length ? ` <em>(${steps.join(' ')})</em>` : '';
           return {
             ...q,
             statement: `${stmt}${hint}`,
-            adaptedMeta: studentName ? `Adaptada para ${studentName}` : 'Adaptada'
+            adaptedMeta: groupLabel ? `Adaptada (${groupLabel})` : 'Adaptada'
           };
         });
+      }
+
+      function buildAutoAdaptedVersionsForClass(cls, questions) {
+        if (!cls || !Array.isArray(cls.students)) return [];
+        const groupsMap = new Map();
+
+        cls.students.forEach((st) => {
+          const peiIds = normalizeStudentPeiIds(st);
+          if (peiIds.length === 0) return;
+          const signature = peiIds.join('|');
+          if (!groupsMap.has(signature)) {
+            groupsMap.set(signature, {
+              signature,
+              peiIds,
+              label: formatPeiSignatureLabel(peiIds),
+              students: []
+            });
+          }
+          groupsMap.get(signature).students.push({
+            id: st.id,
+            num: st.num,
+            name: st.name
+          });
+        });
+
+        const versions = [];
+        let idx = 1;
+        groupsMap.forEach((grp) => {
+          versions.push({
+            id: `pei-ver-${idx}`,
+            versionNumber: idx,
+            title: `Versão Adaptada ${idx} — ${grp.label}`,
+            signature: grp.signature,
+            peiIds: grp.peiIds,
+            label: grp.label,
+            students: grp.students,
+            questions: adaptQuestionsForPei(questions || [], grp.peiIds, grp.label)
+          });
+          idx += 1;
+        });
+
+        return versions;
+      }
+
+      function syncAutoAdaptedExams(currentExam, classes, options = {}) {
+        if (!currentExam) return;
+        const targetCls = (classes || []).find(c => c.id === currentExam.classId) || (classes || [])[0];
+        if (!targetCls) {
+          currentExam.adaptedVersions = [];
+          currentExam.activeAdaptedVersionId = '';
+          currentExam.adaptedQuestions = null;
+          currentExam.adaptedForStudentId = '';
+          return;
+        }
+
+        const versions = buildAutoAdaptedVersionsForClass(targetCls, currentExam.questions || []);
+        currentExam.adaptedVersions = versions;
+
+        if (versions.length === 0) {
+          currentExam.activeAdaptedVersionId = '';
+          currentExam.adaptedQuestions = null;
+          currentExam.adaptedForStudentId = '';
+          return;
+        }
+
+        const preferredStudentId = options.preferredStudentId || currentExam.studentId;
+        let chosen =
+          versions.find(v => v.students.some(s => s.id === preferredStudentId)) ||
+          versions.find(v => v.id === currentExam.activeAdaptedVersionId) ||
+          versions[0];
+
+        currentExam.activeAdaptedVersionId = chosen.id;
+        currentExam.adaptedQuestions = chosen.questions;
+        currentExam.adaptedForStudentId = chosen.students[0]?.id || '';
       }
 
       const ui = {
@@ -1443,6 +1542,12 @@
         const selectedStudent = classStudents.find(s => s.id === currentExam.studentId) || classStudents[0] || null;
         const adaptedForStudent = selectedStudent && currentExam.adaptedForStudentId === selectedStudent.id;
 
+        const adaptedVersions = Array.isArray(currentExam.adaptedVersions) ? currentExam.adaptedVersions : [];
+        const activeAdaptedVersion =
+          adaptedVersions.find(v => v.id === currentExam.activeAdaptedVersionId) ||
+          adaptedVersions[0] ||
+          null;
+
         const activeEditorHdr = ui.headerEditorTarget === 'adapted' ? adaptedHeader : regularHeader;
         const isSilenciosa = ui.examPreviewTab === 'silenciosa';
         const printHdr = isSilenciosa ? adaptedHeader : regularHeader;
@@ -1456,8 +1561,8 @@
         }
 
         const displayedQuestions =
-          ui.examPreviewTab === 'silenciosa' && currentExam.adaptedQuestions
-            ? currentExam.adaptedQuestions
+          ui.examPreviewTab === 'silenciosa'
+            ? (activeAdaptedVersion?.questions || currentExam.adaptedQuestions || currentExam.questions)
             : ui.examPreviewTab === 'versao_b'
             ? [...currentExam.questions].reverse()
             : currentExam.questions;
@@ -1467,12 +1572,16 @@
           printHdr.borderStyle === 'minimal' ? 'p-3 rounded-lg bg-stone-50' :
           'p-4 rounded-xl bg-[#FAF9F6] border border-stone-300';
 
+        const activeVersionStudentsLine = activeAdaptedVersion?.students?.length
+          ? activeAdaptedVersion.students.map(s => `${s.num}. ${s.name}`).join(', ')
+          : '_______________________________________';
+
         return `
           <div class="space-y-5">
             <div class="no-print flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h1 class="text-2xl font-extrabold">Planos, Provas, Atividades e PEI</h1>
-                <p class="text-xs text-stone-500">Crie avaliações manuais ou por IA/arquivo, personalize cabeçalhos distintos e gere versões adaptadas por aluno.</p>
+                <p class="text-xs text-stone-500">Crie avaliações manuais ou por IA/arquivo, personalize cabeçalhos distintos e gere versões adaptadas automaticamente por PEI.</p>
               </div>
             </div>
 
@@ -1564,25 +1673,36 @@
                 ${ui.planSubTab === 'pei' ? `
                   <div class="space-y-3">
                     <div class="p-2.5 rounded-xl bg-[#FDF8E4] border border-[#F0DC82] text-[11px] text-amber-950 space-y-1">
-                      <p><strong>Adaptação Silenciosa por Aluno:</strong> A folha adaptada mantém a mesma estética da prova regular, sem expor o aluno.</p>
-                      ${selectedStudent ? `<p>Aluno selecionado: <strong>${escapeHtml(selectedStudent.name)}</strong> (${(selectedStudent.hasPei || (selectedStudent.pei || []).length) ? 'PEI ativo' : 'Sem PEI marcado'})</p>` : ''}
+                      <p><strong>Geração Automática por PEI:</strong> Ao entrar nesta aba, o sistema gera automaticamente 1 versão para cada PEI distinto dos alunos marcados da turma (e unifica alunos com o mesmo PEI).</p>
+                      <p>Turma: <strong>${escapeHtml(targetCls?.name || '-')}</strong> • Versões geradas: <strong>${adaptedVersions.length}</strong></p>
                     </div>
-                    <div class="space-y-1.5">
-                      ${PEI_CONDITIONS.map(p => {
-                        const checked = ui.selectedPeiIds.includes(p.id);
-                        return `
-                          <label class="flex items-start gap-2 p-2 rounded-xl border ${checked ? 'border-[#1F4E3D] bg-emerald-50/50' : 'border-[#E5E2DC]'} cursor-pointer">
-                            <input type="checkbox" data-action="toggle-pei-select" data-id="${p.id}" ${checked ? 'checked' : ''} class="mt-0.5 accent-[#1F4E3D]" />
-                            <div>
-                              <p class="text-xs font-bold">${p.label}</p>
-                              <p class="text-[10px] text-stone-500">${p.desc}</p>
-                            </div>
-                          </label>
-                        `;
-                      }).join('')}
-                    </div>
+
+                    ${adaptedVersions.length === 0 ? `
+                      <div class="p-3 rounded-xl bg-[#F8F7F4] border border-[#E5E2DC] text-xs text-stone-500">
+                        Nenhum aluno com PEI marcado nesta turma. Marque o PEI em <strong>Escolas, Turmas e Alunos</strong>.
+                      </div>
+                    ` : `
+                      <div class="space-y-2">
+                        ${adaptedVersions.map(ver => {
+                          const isSelected = activeAdaptedVersion && activeAdaptedVersion.id === ver.id;
+                          return `
+                            <button type="button" data-action="select-adapted-version" data-version-id="${escapeHtml(ver.id)}"
+                              class="w-full text-left p-3 rounded-xl border transition ${isSelected ? 'border-[#1F4E3D] bg-emerald-50/60' : 'border-[#E5E2DC] bg-[#F8F7F4] hover:bg-[#EAE6DC]'}">
+                              <div class="flex items-center justify-between gap-2">
+                                <span class="text-xs font-extrabold text-[#1C1B18]">${escapeHtml(ver.title)}</span>
+                                <span class="px-2 py-0.5 rounded-full bg-[#1F4E3D] text-white text-[10px] font-bold">${ver.students.length} aluno(s)</span>
+                              </div>
+                              <p class="text-[11px] text-stone-600 mt-1">
+                                Alunos: ${ver.students.map(s => `${s.num}. ${escapeHtml(s.name)}`).join(', ')}
+                              </p>
+                            </button>
+                          `;
+                        }).join('')}
+                      </div>
+                    `}
+
                     <button type="button" data-action="generate-silent-pei" class="w-full py-2.5 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold hover:bg-[#173b2e]">
-                      🤝 Gerar Versão Silenciosa do Aluno (${ui.selectedPeiIds.length})
+                      🔄 Regerar Versões Automáticas de PEI (${adaptedVersions.length})
                     </button>
                   </div>
                 ` : ''}
@@ -1646,19 +1766,36 @@
                   <div class="flex flex-wrap gap-1 bg-[#F3F1EC] p-1 rounded-xl">
                     <button type="button" data-action="set-exam-preview" data-tab="padrao" class="px-3 py-1.5 rounded-lg text-xs font-bold ${ui.examPreviewTab === 'padrao' ? 'bg-white shadow-2xs' : 'text-stone-600'}">Versão Padrão</button>
                     <button type="button" data-action="set-exam-preview" data-tab="versao_b" class="px-3 py-1.5 rounded-lg text-xs font-bold ${ui.examPreviewTab === 'versao_b' ? 'bg-white shadow-2xs' : 'text-stone-600'}">Versão B</button>
-                    ${currentExam.adaptedQuestions ? `
+                    ${adaptedVersions.length > 0 ? adaptedVersions.map(ver => {
+                      const isActiveVer = ui.examPreviewTab === 'silenciosa' && activeAdaptedVersion?.id === ver.id;
+                      return `
+                        <button type="button" data-action="select-adapted-version" data-version-id="${escapeHtml(ver.id)}"
+                          class="px-3 py-1.5 rounded-lg text-xs font-bold ${isActiveVer ? 'bg-[#1F4E3D] text-white' : 'text-stone-700'}">
+                          PEI V${ver.versionNumber} (${ver.students.length})
+                        </button>
+                      `;
+                    }).join('') : (currentExam.adaptedQuestions ? `
                       <button type="button" data-action="set-exam-preview" data-tab="silenciosa" class="px-3 py-1.5 rounded-lg text-xs font-bold ${ui.examPreviewTab === 'silenciosa' ? 'bg-[#1F4E3D] text-white' : 'text-stone-700'}">Versão Silenciosa${adaptedForStudent ? ' (Aluno)' : ''}</button>
-                    ` : ''}
+                    ` : '')}
                     <button type="button" data-action="set-exam-preview" data-tab="gabarito" class="px-3 py-1.5 rounded-lg text-xs font-bold ${ui.examPreviewTab === 'gabarito' ? 'bg-white shadow-2xs' : 'text-stone-600'}">Gabarito</button>
                   </div>
                   <button type="button" onclick="window.print()" class="px-3.5 py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold">🖨️ Imprimir Folha</button>
                 </div>
 
+                ${isSilenciosa && activeAdaptedVersion ? `
+                  <div class="no-print p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div>
+                      <span class="font-extrabold text-[#1F4E3D]">${escapeHtml(activeAdaptedVersion.title)}</span>
+                      <span class="text-stone-600 ml-1">• Alunos agrupados: <strong>${activeAdaptedVersion.students.map(s => escapeHtml(s.name)).join(', ')}</strong></span>
+                    </div>
+                  </div>
+                ` : ''}
+
                 <div class="${borderClass}">
                   <div class="flex items-center justify-between border-b border-stone-300 pb-2 mb-2">
                     <span class="text-xs font-bold uppercase text-stone-600">${escapeHtml(resolveTokens(printHdr.institutionLine))}</span>
                     <span class="text-xs font-extrabold px-2 py-0.5 rounded bg-stone-200 text-stone-800">
-                      ${ui.examPreviewTab === 'versao_b' ? 'VERSÃO B' : ui.examPreviewTab === 'gabarito' ? 'GABARITO DO PROFESSOR' : escapeHtml(resolveTokens(printHdr.badgeText))}
+                      ${ui.examPreviewTab === 'versao_b' ? 'VERSÃO B' : ui.examPreviewTab === 'gabarito' ? 'GABARITO DO PROFESSOR' : isSilenciosa && activeAdaptedVersion ? `PEI V${activeAdaptedVersion.versionNumber}` : escapeHtml(resolveTokens(printHdr.badgeText))}
                     </span>
                   </div>
                   <h4 class="text-base font-extrabold text-stone-900">${escapeHtml(currentExam.title || 'Título da Avaliação')}</h4>
@@ -1669,7 +1806,7 @@
                   </p>
                   ${(printHdr.showStudentLine || printHdr.showDateLine) ? `
                     <div class="mt-2.5 pt-2 border-t border-stone-200 flex flex-wrap justify-between gap-2 text-[11px] text-stone-600">
-                      ${printHdr.showStudentLine ? `<span>Estudante: _______________________________________</span>` : ''}
+                      ${printHdr.showStudentLine ? `<span>Estudante: ${isSilenciosa && activeAdaptedVersion ? escapeHtml(activeVersionStudentsLine) : '_______________________________________'}</span>` : ''}
                       ${printHdr.showDateLine ? `<span>Data: ___/___/2026</span>` : ''}
                     </div>
                   ` : ''}
@@ -2077,7 +2214,10 @@
         else if (ui.activeTab === 'semana') mainContent = renderSemanaView();
         else if (ui.activeTab === 'turmas') mainContent = renderTurmasView();
         else if (ui.activeTab === 'escolas') mainContent = renderEscolasTurmasView();
-        else if (ui.activeTab === 'planos') mainContent = renderPlanosProvasView();
+        else if (ui.activeTab === 'planos') {
+          syncAutoAdaptedExams(ui.vault.currentExam, ui.vault.classes);
+          mainContent = renderPlanosProvasView();
+        }
         else if (ui.activeTab === 'pareceres') mainContent = renderPareceresView();
         else if (ui.activeTab.startsWith('custom:')) mainContent = renderCustomTabView(ui.activeTab.slice(7));
 
@@ -2295,7 +2435,11 @@
               a.click();
               showToast('Arquivo de backup (.json) baixado!');
             } else if (act === 'nav') {
-              ui.activeTab = el.getAttribute('data-tab');
+              const nextTab = el.getAttribute('data-tab');
+              ui.activeTab = nextTab;
+              if (nextTab === 'planos' && ui.vault?.currentExam) {
+                syncAutoAdaptedExams(ui.vault.currentExam, ui.vault.classes);
+              }
               render();
             } else if (act === 'select-class-and-go') {
               ui.selectedClassId = el.getAttribute('data-class-id');
@@ -2411,7 +2555,27 @@
               saveVault();
               showToast(`Nota ${String(score).replace('.', ',')} (${hits}/${qs.length} acertos) lançada para ${st.name}!`);
             } else if (act === 'set-plan-subtab') {
-              ui.planSubTab = el.getAttribute('data-subtab');
+              const nextSub = el.getAttribute('data-subtab');
+              ui.planSubTab = nextSub;
+              if (nextSub === 'pei') {
+                syncAutoAdaptedExams(ui.vault.currentExam, ui.vault.classes);
+                if ((ui.vault.currentExam.adaptedVersions || []).length > 0) {
+                  ui.examPreviewTab = 'silenciosa';
+                }
+                saveVault();
+              }
+              render();
+            } else if (act === 'select-adapted-version') {
+              const verId = el.getAttribute('data-version-id');
+              syncAutoAdaptedExams(ui.vault.currentExam, ui.vault.classes);
+              const ver = (ui.vault.currentExam.adaptedVersions || []).find(v => v.id === verId);
+              if (ver) {
+                ui.vault.currentExam.activeAdaptedVersionId = ver.id;
+                ui.vault.currentExam.adaptedQuestions = ver.questions;
+                ui.vault.currentExam.adaptedForStudentId = ver.students[0]?.id || '';
+                ui.examPreviewTab = 'silenciosa';
+                saveVault();
+              }
               render();
             } else if (act === 'set-header-target') {
               ui.headerEditorTarget = el.getAttribute('data-target');
@@ -2431,22 +2595,15 @@
               else ui.selectedPeiIds.push(pid);
               render();
             } else if (act === 'generate-silent-pei') {
-              const targetCls = ui.vault.classes.find(c => c.id === ui.vault.currentExam.classId) || ui.vault.classes[0];
-              const st = targetCls?.students.find(s => s.id === ui.vault.currentExam.studentId) || targetCls?.students[0];
-              const peiToUse = (st && (st.hasPei || (st.pei || []).length > 0) && (st.pei || []).length > 0)
-                ? st.pei
-                : ui.selectedPeiIds;
-              if (!peiToUse || peiToUse.length === 0) {
-                showToast('Marque o PEI do aluno ou selecione ao menos uma condição PEI.', true);
+              syncAutoAdaptedExams(ui.vault.currentExam, ui.vault.classes);
+              const versions = ui.vault.currentExam.adaptedVersions || [];
+              if (versions.length === 0) {
+                showToast('Nenhum aluno com PEI marcado nesta turma.', true);
                 return;
               }
-              ui.selectedPeiIds = [...peiToUse];
-              const adapted = adaptQuestionsForPei(ui.vault.currentExam.questions || [], peiToUse, st?.name || '');
-              ui.vault.currentExam.adaptedQuestions = adapted;
-              ui.vault.currentExam.adaptedForStudentId = st?.id || '';
               ui.examPreviewTab = 'silenciosa';
               saveVault();
-              showToast(`Versão silenciosa gerada${st ? ' para ' + st.name : ''}!`);
+              showToast(`${versions.length} versão(ões) adaptada(s) por PEI gerada(s) automaticamente!`);
             } else if (act === 'generate-ai-exam') {
               ui.isBusy = true;
               render();
@@ -2482,14 +2639,14 @@
                   explanation: 'Questão elaborada a partir do tema/material informado.'
                 });
               }
-              ui.vault.currentExam.adaptedQuestions = null;
-              ui.vault.currentExam.adaptedForStudentId = '';
+              syncAutoAdaptedExams(ui.vault.currentExam, ui.vault.classes);
               ui.isBusy = false;
               saveVault();
               showToast('Nova questão adicionada à avaliação!');
             } else if (act === 'delete-question') {
               const qid = el.getAttribute('data-id');
               ui.vault.currentExam.questions = ui.vault.currentExam.questions.filter(q => q.id !== qid);
+              syncAutoAdaptedExams(ui.vault.currentExam, ui.vault.classes);
               saveVault();
               render();
             } else if (act === 'select-parecer-student') {
@@ -2566,6 +2723,9 @@
                 c.students = c.students.filter(s => s.id !== stId);
                 renumberStudents(c);
                 ui.selectedStudentIds = ui.selectedStudentIds.filter(id => id !== stId);
+                if (ui.vault.currentExam.classId === c.id) {
+                  syncAutoAdaptedExams(ui.vault.currentExam, ui.vault.classes);
+                }
                 saveVault(); render();
               }
             } else if (act === 'edit-student') {
@@ -2627,6 +2787,9 @@
             if (name) st.name = name;
             st.hasPei = hasPei;
             st.pei = pei;
+            if (ui.vault.currentExam.classId === clsId) {
+              syncAutoAdaptedExams(ui.vault.currentExam, ui.vault.classes, { preferredStudentId: stId });
+            }
             ui.modal = null;
             saveVault();
             showToast('Dados e PEI do estudante atualizados!');
@@ -2681,8 +2844,7 @@
             ui.vault.currentExam.classId = e.target.value;
             const cls = ui.vault.classes.find(c => c.id === e.target.value);
             ui.vault.currentExam.studentId = cls?.students[0]?.id || '';
-            ui.vault.currentExam.adaptedQuestions = null;
-            ui.vault.currentExam.adaptedForStudentId = '';
+            syncAutoAdaptedExams(ui.vault.currentExam, ui.vault.classes);
             saveVault(); render();
           };
         }
@@ -2697,6 +2859,7 @@
             if (st && (st.pei || []).length > 0) {
               ui.selectedPeiIds = [...st.pei];
             }
+            syncAutoAdaptedExams(ui.vault.currentExam, ui.vault.classes, { preferredStudentId: stId });
             saveVault(); render();
           };
         }
@@ -2756,8 +2919,7 @@
               correctIndex: Number(fd.get('correctIndex')),
               explanation: 'Questão inserida manualmente pelo docente.'
             });
-            ui.vault.currentExam.adaptedQuestions = null;
-            ui.vault.currentExam.adaptedForStudentId = '';
+            syncAutoAdaptedExams(ui.vault.currentExam, ui.vault.classes);
             saveVault(); showToast('Questão adicionada!');
           };
         }
@@ -2822,6 +2984,9 @@
             ui.newStudentHasPei = false;
             if (!ui.selectedParecerStudentId) ui.selectedParecerStudentId = newStudent.id;
             if (!ui.vault.currentExam.studentId) ui.vault.currentExam.studentId = newStudent.id;
+            if (ui.vault.currentExam.classId === classId) {
+              syncAutoAdaptedExams(ui.vault.currentExam, ui.vault.classes, { preferredStudentId: newStudent.id });
+            }
             saveVault(); showToast('Estudante cadastrado!');
           };
         }
