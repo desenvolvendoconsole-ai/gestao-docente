@@ -91,7 +91,7 @@
           regularHeader: {
             institutionLine: '{colegio} • {materia}',
             badgeText: '{tipo}',
-            bimesterText: '2º Bimestre • Valor: 10,0 pts',
+            bimesterText: '1º Bimestre • Valor: 10,0 pts',
             showTeacher: true,
             showClass: true,
             showBimester: true,
@@ -103,7 +103,7 @@
           adaptedHeader: {
             institutionLine: '{colegio} • {materia}',
             badgeText: '{tipo}',
-            bimesterText: '2º Bimestre • Valor: 10,0 pts',
+            bimesterText: '1º Bimestre • Valor: 10,0 pts',
             showTeacher: true,
             showClass: true,
             showBimester: true,
@@ -112,6 +112,37 @@
             borderStyle: 'box',
             instructions: 'Leia cada questão com calma. Faça uma etapa de cada vez e consulte o professor sempre que precisar.'
           }
+        };
+      }
+
+      function createEmptyVault(profile) {
+        const headers = createDefaultHeaders();
+        const subjects = Array.isArray(profile?.subjects) && profile.subjects.length ? profile.subjects : [];
+        return {
+          teacher: {
+            title: profile?.title || 'Prof.',
+            name: profile?.name || 'Professor(a)',
+            email: profile?.email || '',
+            subjects,
+            registration: profile?.registration || '',
+            passingGrade: Number(profile?.passingGrade) || 6.0,
+            maxAbsencesDefault: Number(profile?.maxAbsencesDefault) || 20
+          },
+          schools: [],
+          classes: [],
+          schedule: [],
+          pendingItems: [],
+          schoolTemplates: [],
+          regularHeader: headers.regularHeader,
+          adaptedHeader: headers.adaptedHeader,
+          currentExam: {
+            classId: '',
+            instrumentType: 'Prova',
+            title: '',
+            questions: [],
+            adaptedQuestions: null
+          },
+          customTabs: []
         };
       }
 
@@ -264,18 +295,19 @@
         userId: null,
         isDemoMode: false,
         isSharedComputer: false,
+        showPassword: false,
         vault: null,
-        cloudStatus: 'local', // 'local' | 'syncing' | 'synced' | 'offline' | 'conflict'
+        cloudStatus: 'local',
         lastLocalUpdatedAt: null,
         lastCloudUpdatedAt: null,
         conflictRemoteVault: null,
         conflictRemoteUpdatedAt: null,
         authMode: 'login',
         activeTab: 'hoje',
-        selectedClassId: 'cls-7a',
+        selectedClassId: '',
         turmasSubTab: 'chamada',
         attendanceDate: new Date().toISOString().slice(0, 10),
-        attendanceBimester: '2º bim.',
+        attendanceBimester: '1º bim.',
         attendanceTopic: '',
         planSubTab: 'ia',
         headerEditorTarget: 'regular',
@@ -283,7 +315,7 @@
         selectedPeiIds: ['tdah'],
         sourceMaterialName: '',
         sourceMaterialText: '',
-        selectedParecerStudentId: 'st-4',
+        selectedParecerStudentId: '',
         generatedParecer: '',
         modal: null,
         toast: null,
@@ -298,19 +330,15 @@
         ui._toastTimer = setTimeout(() => {
           ui.toast = null;
           render();
-        }, 3400);
+        }, 3800);
       }
 
-      function getMetaKey(accountKey) {
-        return META_PREFIX + accountKey;
-      }
-
+      function getMetaKey(accountKey) { return META_PREFIX + accountKey; }
       function readLocalMeta(accountKey) {
         const raw = safeGetItem(sessionStorage, getMetaKey(accountKey)) || safeGetItem(localStorage, getMetaKey(accountKey));
         if (!raw) return { updatedAt: null };
         try { return JSON.parse(raw); } catch (e) { return { updatedAt: null }; }
       }
-
       function writeLocalMeta(accountKey, meta, shared) {
         const storage = shared ? sessionStorage : localStorage;
         safeSetItem(storage, getMetaKey(accountKey), JSON.stringify(meta));
@@ -461,11 +489,11 @@
         } else {
           const baseVault = localRaw
             ? JSON.parse(localRaw)
-            : createDemoVault({
+            : createEmptyVault({
                 name: user.user_metadata?.full_name || user.email?.split('@')[0] || 'Professor(a)',
                 title: user.user_metadata?.title || 'Prof.',
                 email: user.email || '',
-                subjects: user.user_metadata?.subjects || ['Matemática']
+                subjects: user.user_metadata?.subjects || []
               });
           ui.vault = baseVault;
           try {
@@ -478,6 +506,9 @@
           safeSetItem(storage, VAULT_PREFIX + accKey, JSON.stringify(ui.vault));
         }
 
+        if (ui.vault?.teacher && user.email && !ui.vault.teacher.email) {
+          ui.vault.teacher.email = user.email;
+        }
         ui.selectedClassId = ui.vault.classes[0]?.id || '';
         ui.selectedParecerStudentId = ui.vault.classes[0]?.students[0]?.id || '';
       }
@@ -517,7 +548,7 @@
         (cls.attendanceHistory || []).forEach(entry => {
           const status = entry.records?.[studentId];
           if (status === 'F') {
-            const bim = entry.bimester || '2º bim.';
+            const bim = entry.bimester || '1º bim.';
             if (counts[bim] !== undefined) counts[bim] += 1;
             counts.total += 1;
           }
@@ -619,7 +650,14 @@
 
                 <div>
                   <label class="block text-[11px] font-bold text-stone-600 mb-1">Senha Pessoal</label>
-                  <input type="password" name="password" required minlength="6" placeholder="Mínimo 6 caracteres" class="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E2DC] text-xs" />
+                  <div class="relative flex items-center">
+                    <input type="${ui.showPassword ? 'text' : 'password'}" name="password" required minlength="6" placeholder="Mínimo 6 caracteres"
+                      class="w-full pl-3.5 pr-16 py-2.5 rounded-xl border border-[#E5E2DC] text-xs" />
+                    <button type="button" data-action="toggle-password"
+                      class="absolute right-2 px-2 py-1 rounded-lg text-[11px] font-bold text-stone-600 hover:bg-[#F3F1EC]">
+                      ${ui.showPassword ? 'Ocultar' : 'Ver'}
+                    </button>
+                  </div>
                 </div>
 
                 <label class="flex items-start gap-2.5 p-3 rounded-xl bg-[#FDF8E4] border border-[#F0DC82] cursor-pointer">
@@ -630,7 +668,7 @@
                 </label>
 
                 <button type="submit" ${ui.isBusy ? 'disabled' : ''} class="w-full py-3 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold hover:bg-[#173b2e] transition">
-                  ${ui.isBusy ? '⏳ Conectando...' : (isReg ? 'Criar Minha Área na Nuvem' : 'Entrar no Meu Painel')}
+                  ${ui.isBusy ? '⏳ Conectando...' : (isReg ? 'Criar Minha Área Limpa na Nuvem' : 'Entrar no Meu Painel')}
                 </button>
               </form>
 
@@ -688,24 +726,15 @@
                       ${renderCloudBadge()}
                     </div>
                     <h2 class="text-sm font-extrabold text-[#1C1B18] truncate mt-0.5">${escapeHtml(t.title)} ${escapeHtml(t.name)}</h2>
-                    <p class="text-[11px] text-stone-500 truncate">${escapeHtml((t.subjects || []).join(' • '))}</p>
+                    <p class="text-[11px] text-stone-500 truncate">${escapeHtml((t.subjects || []).join(' • ') || 'Sem matéria definida')}</p>
                   </div>
                   <button type="button" data-action="open-modal" data-modal="teacher" title="Editar dados do professor"
                     class="p-1.5 rounded-lg bg-[#F8F7F4] hover:bg-[#EAE6DC] text-stone-700 text-xs">⚙️</button>
                 </div>
                 <div class="flex items-center gap-1.5 pt-1 border-t border-stone-100">
-                  <button type="button" data-action="sync-now"
-                    class="flex-1 py-1.5 px-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-[11px] font-bold text-[#1F4E3D]">
-                    🔄 Sync
-                  </button>
-                  <button type="button" data-action="export-backup"
-                    class="flex-1 py-1.5 px-2 rounded-lg bg-[#F8F7F4] hover:bg-[#EAE6DC] text-[11px] font-bold text-stone-700">
-                    💾 Backup
-                  </button>
-                  <button type="button" data-action="logout"
-                    class="flex-1 py-1.5 px-2 rounded-lg bg-red-50 hover:bg-red-100 text-[11px] font-bold text-red-700">
-                    🔒 Sair
-                  </button>
+                  <button type="button" data-action="sync-now" class="flex-1 py-1.5 px-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-[11px] font-bold text-[#1F4E3D]">🔄 Sync</button>
+                  <button type="button" data-action="export-backup" class="flex-1 py-1.5 px-2 rounded-lg bg-[#F8F7F4] hover:bg-[#EAE6DC] text-[11px] font-bold text-stone-700">💾 Backup</button>
+                  <button type="button" data-action="logout" class="flex-1 py-1.5 px-2 rounded-lg bg-red-50 hover:bg-red-100 text-[11px] font-bold text-red-700">🔒 Sair</button>
                 </div>
               </div>
 
@@ -762,6 +791,7 @@
                 <p class="text-xs text-stone-500 mt-0.5">${classes.length} turma(s) ativa(s) • ${ui.vault.schools.length} escola(s) vinculada(s)</p>
               </div>
               <div class="flex flex-wrap gap-2">
+                <button type="button" data-action="nav" data-tab="escolas" class="px-3.5 py-2 rounded-xl bg-white border border-[#E5E2DC] hover:border-[#1F4E3D] text-xs font-bold">🏫 Escolas e Turmas</button>
                 <button type="button" data-action="nav" data-tab="planos" class="px-3.5 py-2 rounded-xl bg-white border border-[#E5E2DC] hover:border-[#1F4E3D] text-xs font-bold">📝 Criar Avaliação / Plano</button>
                 <button type="button" data-action="nav" data-tab="turmas" class="px-3.5 py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold hover:bg-[#173b2e]">✅ Fazer Chamada</button>
               </div>
@@ -785,7 +815,16 @@
                     class="px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold">Abrir planos e provas</button>
                 </div>
               </div>
-            ` : ''}
+            ` : `
+              <div class="bg-[#1F4E3D] text-white rounded-3xl p-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div class="space-y-1">
+                  <span class="inline-block px-2.5 py-0.5 rounded-full bg-white/15 text-[#F5E6A8] text-[11px] font-bold">Ambiente Limpo</span>
+                  <h2 class="text-xl font-extrabold">Comece cadastrando seu colégio e turmas</h2>
+                  <p class="text-xs text-emerald-100">Nenhuma informação de teste foi carregada. Adicione seus estudantes quando quiser.</p>
+                </div>
+                <button type="button" data-action="nav" data-tab="escolas" class="px-4 py-2.5 rounded-xl bg-[#F5E6A8] text-[#1C1B18] text-xs font-extrabold shrink-0">Cadastrar Agora</button>
+              </div>
+            `}
 
             ${atRiskStudents.length > 0 ? `
               <div class="bg-[#F5E6A8] rounded-2xl p-4 border border-[#E5D38A] flex flex-wrap items-center justify-between gap-3">
@@ -806,7 +845,7 @@
                   <button type="button" data-action="nav" data-tab="semana" class="text-xs font-bold text-[#1F4E3D] hover:underline">Ver semana completa →</button>
                 </div>
                 <div class="space-y-2">
-                  ${schedule.map(sc => {
+                  ${schedule.length === 0 ? `<p class="text-xs text-stone-400 py-4">Nenhum horário cadastrado ainda.</p>` : schedule.map(sc => {
                     const c = classes.find(item => item.id === sc.classId);
                     return `
                       <div class="p-3 rounded-xl bg-[#F8F7F4] border border-[#E5E2DC] flex items-center justify-between gap-3">
@@ -829,7 +868,7 @@
               <div class="bg-white rounded-2xl border border-[#E5E2DC] p-5 space-y-3">
                 <h3 class="text-sm font-extrabold">Está parado / Pendências</h3>
                 <div class="space-y-2">
-                  ${pendingItems.map(p => {
+                  ${pendingItems.length === 0 ? `<p class="text-xs text-stone-400 py-4">Sem pendências registradas.</p>` : pendingItems.map(p => {
                     const c = classes.find(item => item.id === p.classId);
                     return `
                       <div class="p-3 rounded-xl bg-[#F8F7F4] border border-[#E5E2DC] flex items-center justify-between gap-3">
@@ -966,7 +1005,7 @@
                 </div>
 
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                  ${cls.students.map(st => {
+                  ${cls.students.length === 0 ? `<p class="text-xs text-stone-400 col-span-2 py-4">Nenhum estudante nesta turma. Cadastre em Escolas, Turmas e Alunos.</p>` : cls.students.map(st => {
                     const stStatus = currentRecMap[st.id] || 'P';
                     const absStats = getStudentBimesterAbsences(cls, st.id);
                     const badgeClass =
@@ -1063,7 +1102,7 @@
               <div class="bg-white rounded-2xl border border-[#E5E2DC] p-5 space-y-4">
                 <div>
                   <h3 class="text-sm font-extrabold">Leitura Rápida de Cartão-Resposta (OMR)</h3>
-                  <p class="text-xs text-stone-500">Selecione um estudante e marque as alternativas lidas para calcular a nota e lançar direto no 2º Bimestre.</p>
+                  <p class="text-xs text-stone-500">Selecione um estudante e marque as alternativas lidas para calcular a nota e lançar direto no 1º Bimestre.</p>
                 </div>
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div class="p-4 rounded-xl bg-[#F8F7F4] border border-[#E5E2DC] space-y-3">
@@ -1072,7 +1111,9 @@
                       ${cls.students.map(st => `<option value="${escapeHtml(st.id)}">${st.num}. ${escapeHtml(st.name)}</option>`).join('')}
                     </select>
                     <div class="space-y-2 pt-2">
-                      ${(ui.vault.currentExam.questions || []).map((q, idx) => `
+                      ${(ui.vault.currentExam.questions || []).length === 0
+                        ? `<p class="text-xs text-stone-400">Adicione questões na aba Planos, Provas e PEI para usar o OMR.</p>`
+                        : (ui.vault.currentExam.questions || []).map((q, idx) => `
                         <div class="flex items-center justify-between bg-white p-2 rounded-lg border border-stone-200">
                           <span class="text-xs font-bold">Questão ${idx + 1} <span class="text-[10px] text-emerald-700">(Gabarito: ${['A','B','C','D'][q.correctIndex]})</span></span>
                           <div class="flex gap-1">
@@ -1101,6 +1142,9 @@
 
       function renderEscolasTurmasView() {
         const { schools, classes, teacher } = ui.vault;
+        const activeCls = classes.find(c => c.id === ui.selectedClassId) || classes[0];
+        const availableSubjects = (teacher.subjects && teacher.subjects.length) ? teacher.subjects : ['Disciplina'];
+
         return `
           <div class="space-y-6">
             <div>
@@ -1116,7 +1160,7 @@
                   <button type="submit" class="px-3 py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold">+ Incluir</button>
                 </form>
                 <div class="space-y-2">
-                  ${schools.map(sc => `
+                  ${schools.length === 0 ? `<p class="text-xs text-stone-400 py-3">Nenhum colégio cadastrado.</p>` : schools.map(sc => `
                     <div class="p-3 rounded-xl bg-[#F8F7F4] border border-[#E5E2DC] flex items-center justify-between gap-2">
                       <span class="text-xs font-bold truncate">🏫 ${escapeHtml(sc.name)}</span>
                       <div class="flex gap-1">
@@ -1133,16 +1177,18 @@
                 <form id="add-class-form" class="space-y-2 bg-[#F8F7F4] p-3 rounded-xl border border-[#E5E2DC]">
                   <input type="text" name="className" required placeholder="Nome da turma (Ex: 9º B)" class="w-full px-3 py-1.5 rounded-xl border border-[#E5E2DC] bg-white text-xs" />
                   <select name="schoolId" required class="w-full px-3 py-1.5 rounded-xl border border-[#E5E2DC] bg-white text-xs">
-                    ${schools.map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}</option>`).join('')}
+                    ${schools.length === 0
+                      ? `<option value="">Cadastre um colégio primeiro</option>`
+                      : schools.map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}</option>`).join('')}
                   </select>
                   <select name="subject" required class="w-full px-3 py-1.5 rounded-xl border border-[#E5E2DC] bg-white text-xs">
-                    ${(teacher.subjects || ['Matemática']).map(sub => `<option value="${escapeHtml(sub)}">Matéria: ${escapeHtml(sub)}</option>`).join('')}
+                    ${availableSubjects.map(sub => `<option value="${escapeHtml(sub)}">Matéria: ${escapeHtml(sub)}</option>`).join('')}
                   </select>
-                  <button type="submit" class="w-full py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold">+ Adicionar Turma</button>
+                  <button type="submit" ${schools.length === 0 ? 'disabled' : ''} class="w-full py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold disabled:opacity-50">+ Adicionar Turma</button>
                 </form>
 
                 <div class="space-y-2">
-                  ${classes.map(c => `
+                  ${classes.length === 0 ? `<p class="text-xs text-stone-400 py-3">Nenhuma turma cadastrada.</p>` : classes.map(c => `
                     <div class="p-3 rounded-xl border border-[#E5E2DC] flex items-center justify-between gap-2" style="background:${c.color}44">
                       <div class="min-w-0">
                         <p class="text-xs font-extrabold truncate">${escapeHtml(c.name)} — ${escapeHtml(c.school)}</p>
@@ -1161,7 +1207,9 @@
                 <h3 class="text-sm font-extrabold">3. Estudantes e Inclusão (PEI)</h3>
                 <form id="add-student-form" class="space-y-2 bg-[#F8F7F4] p-3 rounded-xl border border-[#E5E2DC]">
                   <select name="classId" required class="w-full px-3 py-1.5 rounded-xl border border-[#E5E2DC] bg-white text-xs font-bold">
-                    ${classes.map(c => `<option value="${escapeHtml(c.id)}" ${c.id === ui.selectedClassId ? 'selected' : ''}>${escapeHtml(c.name)} — ${escapeHtml(c.school)}</option>`).join('')}
+                    ${classes.length === 0
+                      ? `<option value="">Cadastre uma turma primeiro</option>`
+                      : classes.map(c => `<option value="${escapeHtml(c.id)}" ${c.id === activeCls?.id ? 'selected' : ''}>${escapeHtml(c.name)} — ${escapeHtml(c.school)}</option>`).join('')}
                   </select>
                   <input type="text" name="studentName" required placeholder="Nome completo do estudante" class="w-full px-3 py-1.5 rounded-xl border border-[#E5E2DC] bg-white text-xs" />
                   <div>
@@ -1175,29 +1223,26 @@
                       `).join('')}
                     </div>
                   </div>
-                  <button type="submit" class="w-full py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold">+ Incluir Estudante</button>
+                  <button type="submit" ${classes.length === 0 ? 'disabled' : ''} class="w-full py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold disabled:opacity-50">+ Incluir Estudante</button>
                 </form>
 
                 <div class="space-y-2 max-h-[380px] overflow-y-auto pr-1">
-                  ${(classes.find(c => c.id === ui.selectedClassId) || classes[0])?.students.map(st => {
-                    const activeCls = classes.find(c => c.id === ui.selectedClassId) || classes[0];
-                    return `
-                      <div class="p-2.5 rounded-xl bg-[#F8F7F4] border border-[#E5E2DC] flex items-center justify-between gap-2">
-                        <div class="min-w-0">
-                          <p class="text-xs font-bold truncate">${st.num}. ${escapeHtml(st.name)}</p>
-                          <div class="flex flex-wrap gap-1 mt-1">
-                            ${(st.pei || []).length === 0
-                              ? '<span class="text-[10px] text-stone-400">Sem especificidade PEI</span>'
-                              : (st.pei || []).map(pid => `<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 text-[10px] font-bold">${pid.toUpperCase()}</span>`).join('')}
-                          </div>
-                        </div>
-                        <div class="flex gap-1 shrink-0">
-                          <button type="button" data-action="edit-student" data-class-id="${escapeHtml(activeCls.id)}" data-student-id="${escapeHtml(st.id)}" class="px-2 py-1 rounded bg-white border border-stone-200 text-[11px]">✏️</button>
-                          <button type="button" data-action="delete-student" data-class-id="${escapeHtml(activeCls.id)}" data-student-id="${escapeHtml(st.id)}" class="px-2 py-1 rounded bg-red-50 text-red-700 text-[11px]">🗑️</button>
+                  ${!activeCls || activeCls.students.length === 0 ? `<p class="text-xs text-stone-400 py-3">Nenhum estudante cadastrado.</p>` : activeCls.students.map(st => `
+                    <div class="p-2.5 rounded-xl bg-[#F8F7F4] border border-[#E5E2DC] flex items-center justify-between gap-2">
+                      <div class="min-w-0">
+                        <p class="text-xs font-bold truncate">${st.num}. ${escapeHtml(st.name)}</p>
+                        <div class="flex flex-wrap gap-1 mt-1">
+                          ${(st.pei || []).length === 0
+                            ? '<span class="text-[10px] text-stone-400">Sem especificidade PEI</span>'
+                            : (st.pei || []).map(pid => `<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 text-[10px] font-bold">${pid.toUpperCase()}</span>`).join('')}
                         </div>
                       </div>
-                    `;
-                  }).join('') || ''}
+                      <div class="flex gap-1 shrink-0">
+                        <button type="button" data-action="edit-student" data-class-id="${escapeHtml(activeCls.id)}" data-student-id="${escapeHtml(st.id)}" class="px-2 py-1 rounded bg-white border border-stone-200 text-[11px]">✏️</button>
+                        <button type="button" data-action="delete-student" data-class-id="${escapeHtml(activeCls.id)}" data-student-id="${escapeHtml(st.id)}" class="px-2 py-1 rounded bg-red-50 text-red-700 text-[11px]">🗑️</button>
+                      </div>
+                    </div>
+                  `).join('')}
                 </div>
               </div>
             </div>
@@ -1208,7 +1253,7 @@
       function renderPlanosProvasView() {
         const { teacher, classes, currentExam, regularHeader, adaptedHeader, schoolTemplates } = ui.vault;
         const targetCls = classes.find(c => c.id === currentExam.classId) || classes[0];
-        const activeSubject = targetCls?.subject || teacher.subjects?.[0] || 'Matemática';
+        const activeSubject = targetCls?.subject || teacher.subjects?.[0] || 'Disciplina';
 
         const activeEditorHdr = ui.headerEditorTarget === 'adapted' ? adaptedHeader : regularHeader;
         const isSilenciosa = ui.examPreviewTab === 'silenciosa';
@@ -1249,7 +1294,9 @@
                   <div>
                     <label class="block text-[10px] font-bold uppercase text-stone-500 mb-1">Turma / Colégio</label>
                     <select id="exam-class-select" class="w-full px-2.5 py-2 rounded-xl border border-[#E5E2DC] text-xs font-bold bg-white">
-                      ${classes.map(c => `<option value="${escapeHtml(c.id)}" ${c.id === targetCls?.id ? 'selected' : ''}>${escapeHtml(c.name)} — ${escapeHtml(c.school)}</option>`).join('')}
+                      ${classes.length === 0
+                        ? `<option value="">Sem turma cadastrada</option>`
+                        : classes.map(c => `<option value="${escapeHtml(c.id)}" ${c.id === targetCls?.id ? 'selected' : ''}>${escapeHtml(c.name)} — ${escapeHtml(c.school)}</option>`).join('')}
                     </select>
                   </div>
                   <div>
@@ -1262,7 +1309,7 @@
 
                 <div>
                   <label class="block text-[10px] font-bold uppercase text-stone-500 mb-1">Título / Assunto</label>
-                  <input type="text" id="exam-title-input" value="${escapeHtml(currentExam.title)}" class="w-full px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs font-bold" />
+                  <input type="text" id="exam-title-input" value="${escapeHtml(currentExam.title)}" placeholder="Ex: Avaliação Bimestral" class="w-full px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs font-bold" />
                 </div>
 
                 <div class="grid grid-cols-5 bg-[#F3F1EC] p-1 rounded-xl gap-1 text-[11px] font-bold">
@@ -1382,7 +1429,7 @@
                   <div class="space-y-3">
                     <p class="text-xs text-stone-600">Envie ou cole o modelo oficial de plano de aula da escola para preenchimento rápido:</p>
                     <input type="file" id="school-template-file" accept=".txt,.md,.doc,.html" class="block w-full text-[11px]" />
-                    ${(schoolTemplates || []).map(tpl => `
+                    ${(schoolTemplates || []).length === 0 ? `<p class="text-xs text-stone-400">Nenhum modelo enviado ainda.</p>` : (schoolTemplates || []).map(tpl => `
                       <div class="p-3 rounded-xl bg-[#F8F7F4] border border-[#E5E2DC] space-y-1.5">
                         <p class="text-xs font-extrabold">${escapeHtml(tpl.name)} (${escapeHtml(tpl.schoolName)})</p>
                         <textarea rows="5" class="w-full p-2 rounded-lg border border-stone-200 text-xs font-mono">${escapeHtml(tpl.content)}</textarea>
@@ -1412,10 +1459,10 @@
                       ${ui.examPreviewTab === 'versao_b' ? 'VERSÃO B' : ui.examPreviewTab === 'gabarito' ? 'GABARITO DO PROFESSOR' : escapeHtml(resolveTokens(printHdr.badgeText))}
                     </span>
                   </div>
-                  <h4 class="text-base font-extrabold text-stone-900">${escapeHtml(currentExam.title)}</h4>
+                  <h4 class="text-base font-extrabold text-stone-900">${escapeHtml(currentExam.title || 'Título da Avaliação')}</h4>
                   <p class="text-xs text-stone-600 mt-0.5">
                     ${printHdr.showTeacher ? `Docente: ${escapeHtml(teacher.title)} ${escapeHtml(teacher.name)} • ` : ''}
-                    ${printHdr.showClass ? `Turma: <strong>${escapeHtml(targetCls?.name || '')}</strong> (${escapeHtml(targetCls?.school || '')}) ` : ''}
+                    ${printHdr.showClass && targetCls ? `Turma: <strong>${escapeHtml(targetCls.name)}</strong> (${escapeHtml(targetCls.school)}) ` : ''}
                     ${printHdr.showBimester ? `• ${escapeHtml(resolveTokens(printHdr.bimesterText))}` : ''}
                   </p>
                   ${(printHdr.showStudentLine || printHdr.showDateLine) ? `
@@ -1428,7 +1475,7 @@
                 </div>
 
                 <div class="space-y-4">
-                  ${displayedQuestions.map((q, idx) => `
+                  ${displayedQuestions.length === 0 ? `<p class="text-xs text-stone-400 text-center py-6">Nenhuma questão adicionada ainda. Use IA/Arq. ou Manual para começar.</p>` : displayedQuestions.map((q, idx) => `
                     <div class="p-3 rounded-xl border border-stone-200 space-y-2">
                       <div class="flex items-start justify-between gap-2">
                         <p class="text-xs font-bold text-stone-900 leading-relaxed">${idx + 1}. ${q.statement}</p>
@@ -1460,7 +1507,7 @@
         const { classes, teacher } = ui.vault;
         const cls = classes.find(c => c.id === ui.selectedClassId) || classes[0];
         const student = cls?.students.find(s => s.id === ui.selectedParecerStudentId) || cls?.students[0];
-        if (!cls || !student) return `<p class="text-xs text-stone-500">Cadastre uma turma e alunos primeiro.</p>`;
+        if (!cls || !student) return `<p class="text-xs text-stone-500">Cadastre uma turma e alunos primeiro em Escolas, Turmas e Alunos.</p>`;
 
         const grades = calcStudentGrades(student, teacher.passingGrade);
         const abs = getStudentBimesterAbsences(cls, student.id);
@@ -1646,6 +1693,16 @@
                   <input type="text" name="name" required value="${escapeHtml(teacher.name)}" class="w-full px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs" />
                 </div>
               </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div>
+                  <label class="block text-[11px] font-bold text-stone-600 mb-1">E-mail Institucional</label>
+                  <input type="email" name="email" required value="${escapeHtml(teacher.email || '')}" class="w-full px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-bold text-stone-600 mb-1">Matrícula / Registro</label>
+                  <input type="text" name="registration" value="${escapeHtml(teacher.registration || '')}" placeholder="Opcional" class="w-full px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs" />
+                </div>
+              </div>
               <div>
                 <label class="block text-[11px] font-bold text-stone-600 mb-1">Matéria(s) Lecionada(s)</label>
                 <input type="text" name="subjects" required value="${escapeHtml((teacher.subjects || []).join(', '))}" class="w-full px-3 py-2 rounded-xl border border-[#E5E2DC] text-xs" />
@@ -1662,7 +1719,7 @@
               </div>
               <div class="flex justify-end gap-2 pt-2">
                 <button type="button" data-action="close-modal" class="px-4 py-2 rounded-xl border border-[#E5E2DC] text-xs font-bold">Cancelar</button>
-                <button type="submit" class="px-4 py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold">Salvar Alterações</button>
+                <button type="submit" ${ui.isBusy ? 'disabled' : ''} class="px-4 py-2 rounded-xl bg-[#1F4E3D] text-white text-xs font-bold">${ui.isBusy ? 'Salvando...' : 'Salvar Alterações'}</button>
               </div>
             </form>
           `;
@@ -1799,7 +1856,7 @@
               if (ui.authMode === 'register') {
                 const name = String(fd.get('name') || '').trim();
                 const title = String(fd.get('title') || 'Prof.');
-                const subjects = String(fd.get('subjects') || 'Matemática').split(',').map(s => s.trim()).filter(Boolean);
+                const subjects = String(fd.get('subjects') || '').split(',').map(s => s.trim()).filter(Boolean);
                 const { data, error } = await window.supabaseClient.auth.signUp({
                   email,
                   password: pass,
@@ -1808,10 +1865,10 @@
                 if (error) throw error;
                 if (data?.session?.user) {
                   await hydrateFromSupabaseUser(data.session.user, shared);
-                  showToast(`Bem-vindo(a), ${title} ${name}!`);
+                  showToast(`Bem-vindo(a), ${title} ${name}! Ambiente limpo criado.`);
                 } else {
                   ui.authMode = 'login';
-                  showToast('Conta criada! Se a confirmação de e-mail estiver ativa, confirme no e-mail e entre.');
+                  showToast('Conta criada! Confirme no e-mail (se habilitado) e entre.');
                 }
               } else {
                 const { data, error } = await window.supabaseClient.auth.signInWithPassword({ email, password: pass });
@@ -1858,7 +1915,10 @@
           el.onclick = async () => {
             const act = el.getAttribute('data-action');
 
-            if (act === 'set-auth-mode') {
+            if (act === 'toggle-password') {
+              ui.showPassword = !ui.showPassword;
+              render();
+            } else if (act === 'set-auth-mode') {
               ui.authMode = el.getAttribute('data-mode');
               render();
             } else if (act === 'demo-login') {
@@ -1870,6 +1930,8 @@
               ui.isSharedComputer = false;
               ui.cloudStatus = 'local';
               ui.vault = existing ? JSON.parse(existing) : createDemoVault();
+              ui.selectedClassId = ui.vault.classes[0]?.id || '';
+              ui.selectedParecerStudentId = ui.vault.classes[0]?.students[0]?.id || '';
               saveVault({ skipCloud: true });
               safeSetItem(localStorage, ACTIVE_SESSION_KEY, JSON.stringify({ accountKey: accKey, shared: false }));
               showToast('Perfil demonstrativo da Profa. Renata carregado!');
@@ -1950,6 +2012,7 @@
               render();
             } else if (act === 'save-attendance') {
               const cls = ui.vault.classes.find(c => c.id === ui.selectedClassId);
+              if (!cls) return;
               const dateVal = document.getElementById('att-date-input')?.value || ui.attendanceDate;
               const bimVal = document.getElementById('att-bim-input')?.value || ui.attendanceBimester;
               const topVal = document.getElementById('att-topic-input')?.value || '';
@@ -1982,7 +2045,7 @@
                 if (checked && Number(checked.value) === q.correctIndex) hits++;
               });
               const score = Number(((hits / qs.length) * 10).toFixed(1));
-              st.b2 = score;
+              st.b1 = score;
               saveVault();
               showToast(`Nota ${String(score).replace('.', ',')} (${hits}/${qs.length} acertos) lançada para ${st.name}!`);
             } else if (act === 'set-plan-subtab') {
@@ -2010,7 +2073,7 @@
                 showToast('Selecione pelo menos uma condição PEI.', true);
                 return;
               }
-              const adapted = ui.vault.currentExam.questions.map(q => ({
+              const adapted = (ui.vault.currentExam.questions || []).map(q => ({
                 ...q,
                 statement: q.statement
                   .replace('Mantendo o mesmo preço por quilo,', 'Passo 1: Descubra o valor de 1 kg. Passo 2:')
@@ -2214,6 +2277,27 @@
           };
         }
 
+        const schoolTplFile = document.getElementById('school-template-file');
+        if (schoolTplFile) {
+          schoolTplFile.onchange = (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (ev) => {
+              const targetCls = ui.vault.classes.find(c => c.id === ui.vault.currentExam.classId) || ui.vault.classes[0];
+              ui.vault.schoolTemplates.push({
+                id: 'tpl-' + Date.now(),
+                schoolName: targetCls?.school || 'Escola',
+                name: file.name,
+                content: String(ev.target.result || '')
+              });
+              saveVault();
+              showToast(`Modelo "${file.name}" salvo!`);
+            };
+            reader.readAsText(file);
+          };
+        }
+
         const manualQForm = document.getElementById('manual-question-form');
         if (manualQForm) {
           manualQForm.onsubmit = (e) => {
@@ -2254,6 +2338,7 @@
             const newCls = { id: 'cls-' + Date.now(), name, schoolId, school: sc?.name || 'Colégio', subject, color: colors[ui.vault.classes.length % colors.length], students: [], attendanceHistory: [] };
             ui.vault.classes.push(newCls);
             ui.selectedClassId = newCls.id;
+            if (!ui.vault.currentExam.classId) ui.vault.currentExam.classId = newCls.id;
             saveVault(); showToast('Turma adicionada!');
           };
         }
@@ -2268,8 +2353,10 @@
             const pei = fd.getAll('pei').map(String);
             const cls = ui.vault.classes.find(c => c.id === classId);
             if (!cls || !studentName) return;
-            cls.students.push({ id: 'st-' + Date.now(), num: cls.students.length + 1, name: studentName, b1: null, b2: null, b3: null, b4: null, pei, notes: [] });
+            const newStudent = { id: 'st-' + Date.now(), num: cls.students.length + 1, name: studentName, b1: null, b2: null, b3: null, b4: null, pei, notes: [] };
+            cls.students.push(newStudent);
             ui.selectedClassId = classId;
+            if (!ui.selectedParecerStudentId) ui.selectedParecerStudentId = newStudent.id;
             saveVault(); showToast('Estudante cadastrado!');
           };
         }
@@ -2298,21 +2385,55 @@
 
         const teacherForm = document.getElementById('teacher-profile-form');
         if (teacherForm) {
-          teacherForm.onsubmit = (e) => {
+          teacherForm.onsubmit = async (e) => {
             e.preventDefault();
             const fd = new FormData(teacherForm);
             const oldSubjects = ui.vault.teacher.subjects || [];
+            const oldEmail = (ui.vault.teacher.email || '').trim().toLowerCase();
+            const newEmail = String(fd.get('email') || '').trim().toLowerCase();
             const newSubjects = String(fd.get('subjects') || '').split(',').map(s => s.trim()).filter(Boolean);
+
             ui.vault.teacher.title = String(fd.get('title'));
             ui.vault.teacher.name = String(fd.get('name')).trim();
-            ui.vault.teacher.subjects = newSubjects.length ? newSubjects : ['Matemática'];
+            ui.vault.teacher.email = newEmail;
+            ui.vault.teacher.registration = String(fd.get('registration') || '').trim();
+            ui.vault.teacher.subjects = newSubjects.length ? newSubjects : [];
             ui.vault.teacher.passingGrade = Number(fd.get('passingGrade')) || 6.0;
             ui.vault.teacher.maxAbsencesDefault = Number(fd.get('maxAbsencesDefault')) || 20;
+
             if (oldSubjects.length === 1 && ui.vault.teacher.subjects.length === 1) {
               ui.vault.classes.forEach(c => { c.subject = ui.vault.teacher.subjects[0]; });
             }
+
+            let emailNotice = '';
+            if (window.supabaseClient && !ui.isDemoMode && ui.userId) {
+              ui.isBusy = true;
+              render();
+              try {
+                const payload = {
+                  data: {
+                    full_name: ui.vault.teacher.name,
+                    title: ui.vault.teacher.title,
+                    subjects: ui.vault.teacher.subjects,
+                    registration: ui.vault.teacher.registration
+                  }
+                };
+                if (newEmail && newEmail !== oldEmail) {
+                  payload.email = newEmail;
+                }
+                const { error } = await window.supabaseClient.auth.updateUser(payload);
+                if (error) throw error;
+                if (payload.email) emailNotice = ' Confirme o novo e-mail na caixa de entrada se exigido pelo Supabase.';
+              } catch (err) {
+                showToast(err?.message || 'Dados salvos, mas houve aviso ao atualizar e-mail na conta.', true);
+              } finally {
+                ui.isBusy = false;
+              }
+            }
+
             ui.modal = null;
-            saveVault(); showToast('Dados do professor atualizados!');
+            saveVault();
+            showToast('Dados do professor atualizados!' + emailNotice);
           };
         }
 
