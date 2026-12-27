@@ -501,11 +501,22 @@
           return;
         }
 
-        const preferredStudentId = options.preferredStudentId || currentExam.studentId;
-        let chosen =
-          versions.find(v => v.students.some(s => s.id === preferredStudentId)) ||
-          versions.find(v => v.id === currentExam.activeAdaptedVersionId) ||
-          versions[0];
+        let chosen = null;
+        if (options.preferredVersionId) {
+          chosen = versions.find(v => v.id === options.preferredVersionId) || null;
+        }
+        if (!chosen && options.preferredStudentId) {
+          chosen = versions.find(v => v.students.some(s => s.id === options.preferredStudentId)) || null;
+        }
+        if (!chosen && currentExam.activeAdaptedVersionId) {
+          chosen = versions.find(v => v.id === currentExam.activeAdaptedVersionId) || null;
+        }
+        if (!chosen && currentExam.studentId) {
+          chosen = versions.find(v => v.students.some(s => s.id === currentExam.studentId)) || null;
+        }
+        if (!chosen) {
+          chosen = versions[0];
+        }
 
         currentExam.activeAdaptedVersionId = chosen.id;
         currentExam.adaptedQuestions = chosen.questions;
@@ -2215,7 +2226,9 @@
         else if (ui.activeTab === 'turmas') mainContent = renderTurmasView();
         else if (ui.activeTab === 'escolas') mainContent = renderEscolasTurmasView();
         else if (ui.activeTab === 'planos') {
-          syncAutoAdaptedExams(ui.vault.currentExam, ui.vault.classes);
+          if (!Array.isArray(ui.vault.currentExam.adaptedVersions) || ui.vault.currentExam.adaptedVersions.length === 0) {
+            syncAutoAdaptedExams(ui.vault.currentExam, ui.vault.classes);
+          }
           mainContent = renderPlanosProvasView();
         }
         else if (ui.activeTab === 'pareceres') mainContent = renderPareceresView();
@@ -2567,12 +2580,15 @@
               render();
             } else if (act === 'select-adapted-version') {
               const verId = el.getAttribute('data-version-id');
-              syncAutoAdaptedExams(ui.vault.currentExam, ui.vault.classes);
+              syncAutoAdaptedExams(ui.vault.currentExam, ui.vault.classes, { preferredVersionId: verId });
               const ver = (ui.vault.currentExam.adaptedVersions || []).find(v => v.id === verId);
               if (ver) {
                 ui.vault.currentExam.activeAdaptedVersionId = ver.id;
                 ui.vault.currentExam.adaptedQuestions = ver.questions;
                 ui.vault.currentExam.adaptedForStudentId = ver.students[0]?.id || '';
+                if (ver.students[0]?.id) {
+                  ui.vault.currentExam.studentId = ver.students[0].id;
+                }
                 ui.examPreviewTab = 'silenciosa';
                 saveVault();
               }
@@ -2844,6 +2860,7 @@
             ui.vault.currentExam.classId = e.target.value;
             const cls = ui.vault.classes.find(c => c.id === e.target.value);
             ui.vault.currentExam.studentId = cls?.students[0]?.id || '';
+            ui.vault.currentExam.activeAdaptedVersionId = '';
             syncAutoAdaptedExams(ui.vault.currentExam, ui.vault.classes);
             saveVault(); render();
           };
